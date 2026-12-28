@@ -16,15 +16,15 @@ const call = (path: string, body?: unknown, t = token, origin = SITE) =>
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
 const put = (url: string, type = 'image/jpeg') => fetch(url, { method: 'PUT', headers: { 'content-type': type }, body: jpeg });
 
-async function upload() {
+async function upload(to: object = {}, expected = 200) {
   const id = crypto.randomUUID();
   const links = await (await call('/uploads', { id, width: 10, height: 10 })).json() as { fullUrl: string; thumbUrl: string };
   expect((await put(links.fullUrl)).status).toBe(200);
   expect((await put(links.thumbUrl)).status).toBe(200);
-  expect((await call(`/uploads/${id}/complete`, {})).status).toBe(200);
+  expect((await call(`/uploads/${id}/complete`, to)).status).toBe(expected);
   return id;
 }
-type Items = { items: { id: string; type: string | null; color: string | null; brand: string | null; mainPhotoId: string; photos: { id: string; thumbUrl: string; thumbMaskUrl: string | null }[] }[] };
+type Items = { items: { id: string; name: string | null; archived: boolean; type: string | null; color: string | null; brand: string | null; mainPhotoId: string; photos: { id: string; kind: string; thumbUrl: string; thumbMaskUrl: string | null; earlier: { id: string }[] }[] }[] };
 const items = async () => (await (await call('/items')).json() as Items).items;
 const itemOf = async (photo: string) => (await items()).find((i) => i.photos.some((p) => p.id === photo))!;
 
@@ -56,7 +56,8 @@ test('every private address refuses callers without a valid session', async () =
   const calls: [string, unknown?][] = [
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
-    [`/photos/${id}/main`, {}], [`/groupings/${id}/undo`, {}], ['/unknown'],
+    [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
+    ['/items/archive', { itemIds: [id], archived: true }], [`/groupings/${id}/undo`, {}], ['/unknown'],
   ];
   for (const [path, body] of calls) {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -166,6 +167,9 @@ test('details change only what is sent, and only to allowed values', async () =>
   expect([y.type, y.color, y.brand]).toEqual(['T-shirt', null, null]);
   await set([a.id], { brand: '' });
   expect((await itemOf(a.photos[0].id)).brand).toBeNull();
+  await set([a.id], { name: " Dad's old tee " });
+  expect((await itemOf(a.photos[0].id)).name).toBe("Dad's old tee");
+  expect((await set([a.id, b.id], { name: 'Both' })).status).toBe(400);
   for (const bad of [{ type: 'Spaceship' }, { color: 5 }, { brand: 'x'.repeat(81) }, { id: a.id }, {}]) expect((await set([a.id], bad)).status).toBe(400);
 }, 30_000);
 
@@ -195,6 +199,68 @@ test('undo is refused once a photo has been split out', async () => {
   expect((await call(`/groupings/${undoId}/undo`, {})).status).toBe(409);
   expect((await itemOf(pa)).photos).toHaveLength(1);
   expect((await itemOf(pb)).photos).toHaveLength(1);
+}, 30_000);
+
+const shape = async (photo: string) => {
+  const i = await itemOf(photo);
+  return { main: i.mainPhotoId, photos: i.photos.map((p) => [p.id, p.kind, ...p.earlier.map((e) => e.id)]) };
+};
+
+test('replacing a photo keeps the earlier one, in the same place, and can go back', async () => {
+  const a = await upload();
+  const itemId = (await itemOf(a)).id;
+  const back = await upload({ itemId });
+  const b = await upload({ replaces: a });
+  expect(await shape(b)).toEqual({ main: b, photos: [[b, 'garment', a], [back, 'garment']] });
+  await upload({ replaces: a }, 409);
+  const d = await upload({ replaces: b });
+  expect((await call(`/photos/${b}/use`, {})).status).toBe(200);
+  expect(await shape(b)).toEqual({ main: b, photos: [[b, 'garment', d, a], [back, 'garment']] });
+  expect((await call(`/photos/${a}/main`, {})).status).toBe(404);
+  // Splitting takes the earlier photos along. Deleting removes them too.
+  await call(`/photos/${b}/split`, {});
+  expect(await shape(b)).toEqual({ main: b, photos: [[b, 'garment', d, a]] });
+  expect(await shape(back)).toEqual({ main: back, photos: [[back, 'garment']] });
+  const old = (await (await call(`/photos/${a}/url`)).json() as { url: string }).url;
+  await call('/delete', { photoIds: [b] });
+  expect(await itemOf(b)).toBeUndefined();
+  expect((await fetch(old)).status).toBe(404);
+}, 40_000);
+
+test('a label never becomes the main photo while there is another', async () => {
+  const a = await upload();
+  const itemId = (await itemOf(a)).id;
+  const label = await upload({ itemId, kind: 'label' });
+  const back = await upload({ itemId });
+  expect(await shape(a)).toEqual({ main: a, photos: [[a, 'garment'], [back, 'garment'], [label, 'label']] });
+  expect((await call(`/photos/${label}/main`, {})).status).toBe(404);
+  expect((await call(`/photos/${a}/kind`, { kind: 'label' })).status).toBe(200);
+  expect((await itemOf(a)).mainPhotoId).toBe(back);
+  expect((await call(`/photos/${back}/kind`, { kind: 'label' })).status).toBe(409);
+  await call('/delete', { photoIds: [back] });
+  expect((await itemOf(a)).mainPhotoId).toBe(a);
+}, 40_000);
+
+test('archived items are kept unchanged until restored', async () => {
+  const a = await upload();
+  const { id } = await itemOf(a);
+  await call('/items/details', { itemIds: [id], set: { type: 'Shirt' } });
+  await call('/items/archive', { itemIds: [id], archived: true });
+  expect((await itemOf(a)).archived).toBe(true);
+  await call('/items/details', { itemIds: [id], set: { type: 'Coat' } });
+  await upload({ itemId: id }, 409);
+  await call('/items/archive', { itemIds: [id], archived: false });
+  const back = await itemOf(a);
+  expect([back.archived, back.type, back.photos.length]).toEqual([false, 'Shirt', 1]);
+}, 30_000);
+
+test('undo is refused if it would separate a photo from the one it replaced', async () => {
+  const [a, b] = [await upload(), await upload()];
+  const itemIds = [(await itemOf(a)).id, (await itemOf(b)).id];
+  const { undoId } = await (await call('/items/group', { itemIds })).json() as { undoId: string };
+  const n = await upload({ replaces: b });
+  expect((await call(`/groupings/${undoId}/undo`, {})).status).toBe(409);
+  expect((await itemOf(n)).photos).toHaveLength(2);
 }, 30_000);
 
 test('signing out ends the session', async () => {

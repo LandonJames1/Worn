@@ -6,8 +6,9 @@ const BASE = import.meta.env.BASE_URL;
 const TOKEN_KEY = `worn-token:${BASE}`;
 const PHOTO_CACHE = `worn-photos-2:${BASE}`;
 
-export type Photo = { id: string; width: number | null; height: number | null; thumbUrl: string; thumbMaskUrl: string | null };
-export type Item = Details & { id: string; mainPhotoId: string; photos: Photo[] };
+export type Version = { id: string; kind: 'garment' | 'label'; width: number | null; height: number | null; thumbUrl: string; thumbMaskUrl: string | null };
+export type Photo = Version & { earlier: Version[] };
+export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[] };
 export type Closet = { items: Item[]; storage: { used: number; limit: number } };
 
 export class ApiError extends Error {
@@ -82,6 +83,40 @@ export async function saveThumb(id: string, { color, mask }: Part) {
   } catch { /* A full cache only means a slower next visit. */ }
 }
 
+// The closet itself is kept too, so it can be viewed without a connection.
+const CLOSET_KEY = `${BASE}photo-cache/closet`;
+export async function savedCloset(): Promise<Closet | null> {
+  try {
+    const hit = await (await caches.open(PHOTO_CACHE)).match(CLOSET_KEY);
+    return hit ? await hit.json() : null;
+  } catch { return null; }
+}
+
+let keeping = 0;
+export async function keepForOffline(closet: Closet) {
+  const mine = ++keeping;
+  const going = () => mine === keeping && isSignedIn() && navigator.onLine;
+  if (!going()) return;
+  try {
+    const cache = await caches.open(PHOTO_CACHE);
+    await cache.put(CLOSET_KEY, new Response(JSON.stringify(closet)));
+    if (!isSignedIn()) return void (await clearPhotos());
+    const saved = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+    const photos = closet.items.flatMap((i) => i.photos);
+    const known = new Set(photos.flatMap((p) => [p.id, ...p.earlier.map((e) => e.id)]));
+    // Remove photos that were deleted from another device.
+    for (const path of saved) {
+      const id = path.match(/photo-cache\/([\w-]+)\/(color|mask)$/)?.[1];
+      if (id && !known.has(id) && going()) await cache.delete(path);
+    }
+    // Then fetch, a few at a time, whatever has not been seen on this phone yet.
+    const todo = photos.filter((p) => !saved.has(thumbKey(p.id, 'color')));
+    await Promise.all([1, 2, 3].map(async () => {
+      for (let p = todo.shift(); p && going(); p = todo.shift()) await loadThumb(p);
+    }));
+  } catch { /* Whatever is missing is tried again next time. */ }
+}
+
 export async function deleteForever(what: { photoIds?: string[]; itemIds?: string[] }) {
   const { photoIds } = await api<{ photoIds: string[] }>('/delete', what);
   const cache = await caches.open(PHOTO_CACHE).catch(() => undefined);
@@ -100,7 +135,7 @@ async function downloadPart(url: string, maskUrl: string | null): Promise<Part> 
 }
 type Links = { url: string; maskUrl: string | null; thumbUrl: string; thumbMaskUrl: string | null };
 
-export async function loadThumb(photo: Photo): Promise<Part> {
+export async function loadThumb(photo: Version): Promise<Part> {
   try {
     const cache = await caches.open(PHOTO_CACHE);
     const [color, mask] = await Promise.all([cache.match(thumbKey(photo.id, 'color')), cache.match(thumbKey(photo.id, 'mask'))]);
@@ -115,7 +150,12 @@ export async function loadThumb(photo: Photo): Promise<Part> {
   return part;
 }
 
-export async function loadFull(id: string): Promise<Part> {
-  const links = await api<Links>(`/photos/${id}/url`);
-  return downloadPart(links.url, links.maskUrl);
+// Without a connection, the small copy on the phone is better than nothing.
+export async function loadFull(photo: Version): Promise<Part> {
+  try {
+    const links = await api<Links>(`/photos/${photo.id}/url`);
+    return await downloadPart(links.url, links.maskUrl);
+  } catch {
+    return loadThumb(photo);
+  }
 }

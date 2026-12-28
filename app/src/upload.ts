@@ -2,7 +2,9 @@ import { api, saveThumb } from './api';
 import { prepare } from './cutout';
 
 const AT_ONCE = 3;
-export type Upload = { key: string; file: File; status: 'waiting' | 'working' | 'done' | 'already' | 'failed'; error?: string };
+// Where a photo goes: into an existing item, in place of another photo, or, by default, into a new item.
+export type Target = { itemId: string; kind: 'garment' | 'label' } | { replaces: string };
+export type Upload = { key: string; file: File; to?: Target; status: 'waiting' | 'working' | 'done' | 'already' | 'failed'; error?: string };
 
 // The same file always gets the same id, so adding a photo again does not make a copy.
 async function photoId(file: File) {
@@ -37,7 +39,7 @@ async function uploadOne(u: Upload): Promise<'done' | 'already'> {
     put(links.fullUrl, photo.full.color), put(links.maskUrl, photo.full.mask),
     put(links.thumbUrl, photo.thumb.color), put(links.thumbMaskUrl, photo.thumb.mask),
   ]);
-  await api(`/uploads/${id}/complete`, {});
+  await api(`/uploads/${id}/complete`, u.to ?? {});
   await saveThumb(id, photo.thumb);
   return 'done';
 }

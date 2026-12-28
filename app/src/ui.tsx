@@ -1,27 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { loadFull, loadThumb } from './api';
-import type { Item, Photo } from './api';
+import type { Item, Version } from './api';
 import type { Part } from './cutout';
+import { COLORS } from '../../shared/lists';
 
 const ICONS = {
-  plus: 'M12 4v16M4 12h16', x: 'm6 6 12 12M18 6 6 18', check: 'm5 12 5 5 9-10', left: 'm15 5-7 7 7 7', right: 'm9 5 7 7-7 7',
+  plus: 'M12 4v16M4 12h16', x: 'm6 6 12 12M18 6 6 18', check: 'm5 12 5 5 9-10', 
+  closet: 'M9.5 6.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M12 10.5 2.8 17c-.8.6-.4 2 .7 2h17c1.1 0 1.5-1.4.7-2z',
+  review: 'M4 6.5 5.5 8 8 5M4 12.5 5.5 14 8 11M4 18.5 5.5 20 8 17M12 6.5h8M12 12.5h8M12 18.5h8',
+  archive: 'M3 4h18v5H3zM5 9v11h14V9M9.5 13h5',
+  settings: 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
   stack: 'M6 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM8 4h10a2 2 0 0 1 2 2v10',
+  search: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l5 5', filter: 'M4 7h16M7 12h10M10 17h4',
   expand: 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
 };
 export const Icon = ({ name }: { name: keyof typeof ICONS }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>
 );
 
+export const Swatch = ({ color }: { color: string }) => <span className="swatch" style={{ background: COLORS[color] }} />;
 export const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // "Navy striped sweater", built only from what has been filled in.
-export function title(item: Item) {
+function describe(item: Item) {
   const pattern = item.pattern && !['Solid', 'Other'].includes(item.pattern) ? item.pattern : null;
   const words = [item.color, pattern, item.type ?? 'New item'].filter((w): w is string => !!w);
   return words.map((w, i) => (i ? (w === 'T-shirt' ? w : w.toLowerCase()) : w)).join(' ');
 }
+export const title = (item: Item) => item.name || describe(item);
 export const mainPhoto = (item: Item) => item.photos.find((p) => p.id === item.mainPhotoId) ?? item.photos[0];
 
 // Shows a photo whole. A cutout sits directly on whatever is behind it.
@@ -62,13 +70,13 @@ function Picture({ load, alt = '' }: { load: () => Promise<Part>; alt?: string }
     </span>
   );
 }
-export const Thumb = ({ photo }: { photo: Photo }) => <Picture key={photo.id} load={() => loadThumb(photo)} />;
-export const Full = ({ id }: { id: string }) => <Picture key={id} load={() => loadFull(id)} alt="Full size photo" />;
+export const Thumb = ({ photo }: { photo: Version }) => <Picture key={photo.id} load={() => loadThumb(photo)} />;
+export const Full = ({ photo }: { photo: Version }) => <Picture key={photo.id} load={() => loadFull(photo)} alt="Full size photo" />;
 
 export function Tile({ item, picking, picked, onClick, lead, caption = true }: {
   item: Item; picking?: boolean; picked?: boolean; onClick: () => void; lead?: boolean; caption?: boolean;
 }) {
-  const facts = [item.brand, item.size].filter(Boolean).join(', ');
+  const facts = [item.name && item.type && describe(item), item.brand, item.size].filter(Boolean).join(', ');
   const n = item.photos.length;
   return (
     <button className={`tile${lead ? ' lead' : ''}`} aria-pressed={picking ? !!picked : undefined}

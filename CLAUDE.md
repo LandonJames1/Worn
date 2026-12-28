@@ -9,7 +9,8 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Step 1 (phone test): confirmed working on the owner's iPhone 2026-12-27.
 - Step 2 (design): look chosen 2026-12-27.
 - Step 3 (adding clothes): confirmed working on the owner's iPhone 2026-12-27.
-- Step 4 (closet): in progress.
+- Step 4 (closet): done 2026-12-28, with changes the owner asked for: item names, margins, bottom bar.
+- Step 5 (backup): in progress.
 
 ## What it is for
 
@@ -40,6 +41,9 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Type, color, and pattern are picked from the lists in `shared/lists.ts`. Brand, size, and material are typed.
 - Offline: my closet and packing lists can be viewed offline, view only.
 - A filter for items with missing details.
+- Items can have an optional name, so I can search for something specific. Names are set one item at a time.
+- Nothing on a page touches the edges of the screen, least of all photos.
+- Navigation is a bottom bar that never moves, like Instagram: Closet, Review, Add, Archive, Settings. No back arrows or buttons at the top that scroll away.
 - Light and dark mode, following the iPhone setting.
 
 ### Not included for now
@@ -100,14 +104,14 @@ GitHub's command line tool (`gh`) is also approved for setup.
 
 ### Commands
 
-- `npm test`: all automated checks, on `dev`
+- `npm test`: all automated checks, on `dev`. `node scripts/test.mjs phone -g "name"` runs one phone test
 - `node scripts/deploy-api.mjs <area>`: database tables, API, photo storage settings
 - `node scripts/publish-site.mjs <area>`: build and publish the site to the `gh-pages` branch
 - `node scripts/create-account.mjs <area>`: the owner runs this to set their email and password
 
 ### Data tables
 
-- Items: type, color, pattern, brand, size, material, main photo, archived or not
+- Items: name, type, color, pattern, brand, size, material, main photo, archived or not
 - Photos: which item it belongs to, garment or label, color and shape files with sizes, which photo it replaced
 - Groupings: what each "Same item" changed, so it can be undone
 - Outfits: name, and the items in each
@@ -133,7 +137,12 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - A photo's id comes from its contents, so adding the same file twice does not make a copy.
 - "Same item" keeps the first item tapped and only fills its blank details from the others. Undo is refused if a photo was split out or deleted since.
 - Neon pauses sign-ins for about 10 seconds after 5 in a row. The app must not report that as a wrong password.
-- Neon branch `test-backup-step2` is a copy of `test` from before Step 3 changed the tables.
+- Replacing a photo links the new one to the old one. Deleting a photo also deletes the earlier ones it replaced, after asking.
+- A label photo is never an item's main photo while it has another photo.
+- Archived items cannot be edited until restored.
+- Offline: the closet list and every current thumbnail are saved on the phone each time the closet loads. Signing out removes them. Playwright's default private mode forgets saved photos on reload, so the offline test uses a normal profile.
+- Neon branches `test-backup-step2` and `test-backup-step4` are copies of `test` from before tables changed.
+- The bottom bar is replaced by the action buttons while items are picked. Outfits and Trips will need places in it in Steps 7 and 8.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
 - Resize photos on the phone and convert them to JPEG before uploading. Upload a few at a time, show progress, and allow retrying failures without redoing the rest.
 

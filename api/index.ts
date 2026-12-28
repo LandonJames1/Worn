@@ -144,22 +144,64 @@ app.post('/sign-out', async (c) => {
   return c.json({ ok: true });
 });
 
+// A photo is current unless a newer one replaced it. Replaced photos are kept and listed under the newer one.
+const REPLACED = '(select n.replaces_photo_id from photos n where n.replaces_photo_id is not null)';
+type Version = { id: string; replaces: string | null };
+function versionsOf<T extends Version>(photo: T, all: T[]): T[] {
+  const chain = [photo];
+  for (let p = all.find((x) => x.id === photo.replaces); p; p = all.find((x) => x.id === p!.replaces)) chain.push(p);
+  return chain;
+}
+type Db = { query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }> };
+
+// Finds a photo in an active item, and locks that item so two changes cannot collide.
+async function lockPhoto(db: Db, id: string) {
+  const { rows: [item] } = await db.query(
+    `select id, main_photo_id from items where id = (select item_id from photos where id = $1 and uploaded_at is not null)
+        and merged_into is null and archived_at is null for update`, [id]);
+  if (!item) return null;
+  const { rows: photos } = await db.query(
+    'select id, kind, replaces_photo_id as replaces from photos where item_id = $1 order by created_at, id', [item.id]);
+  const photo = photos.find((p) => p.id === id);
+  if (!photo) return null;
+  const heads = photos.filter((p) => !photos.some((n) => n.replaces === p.id));
+  return { item, photos, photo, heads, current: heads.includes(photo) };
+}
+
+// Keeps every main photo valid: in the item, current, and not a label unless there is nothing else.
+const fixMain = (db: Db, itemIds: string[]) => db.query(
+  `update items i set main_photo_id = (
+     select p.id from photos p where p.item_id = i.id and p.uploaded_at is not null and p.id not in ${REPLACED}
+      order by p.kind = 'label', p.created_at, p.id limit 1)
+    where i.id = any($1::uuid[]) and i.merged_into is null and not exists (
+      select 1 from photos p where p.id = i.main_photo_id and p.item_id = i.id and p.id not in ${REPLACED}
+         and (p.kind = 'garment' or not exists (select 1 from photos g where g.item_id = i.id and g.kind = 'garment')))`, [itemIds]);
+
 app.get('/items', async (c) => {
   const { rows } = await pool.query(
-    `select i.id, i.type, i.color, i.pattern, i.brand, i.size, i.material, i.main_photo_id as "mainPhotoId",
-            json_agg(json_build_object('id', p.id, 'width', p.width, 'height', p.height, 'thumb', p.thumb_key, 'mask', p.thumb_mask_key)
-                     order by p.created_at, p.id) as photos
+    `select i.id, i.name, i.type, i.color, i.pattern, i.brand, i.size, i.material, i.main_photo_id as "mainPhotoId",
+            i.archived_at is not null as archived,
+            json_agg(json_build_object('id', p.id, 'width', p.width, 'height', p.height, 'thumb', p.thumb_key, 'mask', p.thumb_mask_key,
+                       'kind', p.kind, 'replaces', p.replaces_photo_id) order by p.created_at, p.id) as photos
        from items i join photos p on p.item_id = i.id and p.uploaded_at is not null
-      where i.archived_at is null and i.merged_into is null
+      where i.merged_into is null
       group by i.id order by i.created_at desc, i.id`);
   const { rows: [u] } = await pool.query(
     `select coalesce(sum(full_bytes::bigint + thumb_bytes + mask_bytes + thumb_mask_bytes), 0)::float8 as used
        from photos where uploaded_at is not null`);
-  type Row = { id: string; width: number | null; height: number | null; thumb: string; mask: string | null };
+  type Row = Version & { width: number | null; height: number | null; thumb: string; mask: string | null; kind: string };
+  const view = async (p: Row) => ({
+    id: p.id, kind: p.kind, width: p.width, height: p.height,
+    thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
+  });
   for (const item of rows) {
-    item.photos = await Promise.all(item.photos.map(async (p: Row) => ({
-      id: p.id, width: p.width, height: p.height, thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
-    })));
+    const all: Row[] = item.photos;
+    const replaced = new Set(all.map((p) => p.replaces));
+    const chains = all.filter((p) => !replaced.has(p.id)).map((p) => versionsOf(p, all));
+    // A replacement takes the place of the photo it replaced. Labels go last.
+    const place = (chain: Row[]) => (chain[0].kind === 'label' ? all.length : 0) + Math.min(...chain.map((p) => all.indexOf(p)));
+    chains.sort((a, b) => place(a) - place(b));
+    item.photos = await Promise.all(chains.map(async ([p, ...earlier]) => ({ ...(await view(p)), earlier: await Promise.all(earlier.map(view)) })));
   }
   return c.json({ items: rows, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES } });
 });
@@ -200,9 +242,12 @@ app.post('/uploads', async (c) => {
   });
 });
 
+// A new photo becomes its own item, unless it is sent with an item to join or a photo to replace.
 app.post('/uploads/:id/complete', async (c) => {
   const id = c.req.param('id');
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
+  const { itemId: joins, kind, replaces } = await readBody(c);
+  if ((joins !== undefined && !isUuid(joins)) || (replaces !== undefined && !isUuid(replaces))) return fail(c, 400, 'Bad item');
   const { rows: [p] } = await pool.query('select full_key, thumb_key, mask_key, thumb_mask_key from photos where id = $1', [id]);
   if (!p) return fail(c, 404, 'Photo not found');
   // Size of a stored file. A file this photo does not need counts as 0. A missing one is null.
@@ -218,17 +263,36 @@ app.post('/uploads/:id/complete', async (c) => {
   const [full, thumb, mask, thumbMask] = await Promise.all([p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key].map(size));
   if (full === null || thumb === null || mask === null || thumbMask === null) return fail(c, 409, 'The photo did not finish uploading');
   if (Math.max(full, mask) > MAX_FULL_BYTES || Math.max(thumb, thumbMask) > MAX_THUMB_BYTES) return fail(c, 400, 'Photo is too large');
-  await transaction(async (db) => {
+  const ok = await transaction(async (db) => {
     const { rows: [row] } = await db.query('select uploaded_at from photos where id = $1 for update', [id]);
-    if (!row || row.uploaded_at) return;
+    if (!row) return false;
+    if (row.uploaded_at) return true;
+    const save = (itemId: string, photoKind = 'garment', old: string | null = null) => db.query(
+      `update photos set item_id = $2, full_bytes = $3, thumb_bytes = $4, mask_bytes = $5, thumb_mask_bytes = $6,
+              kind = $7, replaces_photo_id = $8, uploaded_at = now()
+        where id = $1`, [id, itemId, full, thumb, mask, thumbMask, photoKind, old]);
+    if (isUuid(replaces)) {
+      const at = await lockPhoto(db, replaces);
+      if (!at?.current) return false;
+      await save(at.item.id, at.photo.kind, replaces);
+      if (at.item.main_photo_id === replaces) await db.query('update items set main_photo_id = $2 where id = $1', [at.item.id, id]);
+      return true;
+    }
+    if (isUuid(joins)) {
+      const { rows: [item] } = await db.query(
+        'select id from items where id = $1 and merged_into is null and archived_at is null for update', [joins]);
+      if (!item) return false;
+      await save(joins, kind === 'label' ? 'label' : 'garment');
+      await fixMain(db, [joins]);
+      return true;
+    }
     const itemId = randomUUID();
     await db.query('insert into items (id) values ($1)', [itemId]);
-    await db.query(
-      `update photos set item_id = $2, full_bytes = $3, thumb_bytes = $4, mask_bytes = $5, thumb_mask_bytes = $6, uploaded_at = now()
-        where id = $1`, [id, itemId, full, thumb, mask, thumbMask]);
+    await save(itemId);
     await db.query('update items set main_photo_id = $2 where id = $1', [itemId, id]);
+    return true;
   });
-  return c.json({ ok: true });
+  return ok ? c.json({ ok: true }) : fail(c, 409, 'That item changed. Reload and try again.');
 });
 
 // Changes only the fields that are sent. An empty value clears that field.
@@ -248,6 +312,7 @@ app.post('/items/details', async (c) => {
     set.push([field, value]);
   }
   if (!set.length) return fail(c, 400, 'Nothing to change');
+  if (ids.length > 1 && set.some(([f]) => f === 'name')) return fail(c, 400, 'Name one item at a time');
   // Field names come from the fixed list above, never from the request.
   const { rowCount } = await pool.query(
     `update items set ${set.map(([f], i) => `${f} = $${i + 2}`).join(', ')}, updated_at = now()
@@ -258,10 +323,55 @@ app.post('/items/details', async (c) => {
 app.post('/photos/:id/main', async (c) => {
   const id = c.req.param('id');
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
+  const ok = await transaction(async (db) => {
+    const at = await lockPhoto(db, id);
+    if (!at?.current || at.photo.kind === 'label') return false;
+    await db.query('update items set main_photo_id = $2, updated_at = now() where id = $1', [at.item.id, id]);
+    return true;
+  });
+  return ok ? c.json({ ok: true }) : fail(c, 404, 'That photo cannot be the main photo');
+});
+
+app.post('/photos/:id/kind', async (c) => {
+  const id = c.req.param('id');
+  const { kind } = await readBody(c);
+  if (!isUuid(id) || (kind !== 'garment' && kind !== 'label')) return fail(c, 400, 'Bad photo');
+  const ok = await transaction(async (db) => {
+    const at = await lockPhoto(db, id);
+    if (!at?.current) return false;
+    if (kind === 'label' && !at.heads.some((p) => p.id !== id && p.kind === 'garment')) return false;
+    await db.query('update photos set kind = $2 where id = any($1::uuid[])', [versionsOf(at.photo, at.photos).map((p) => p.id), kind]);
+    await fixMain(db, [at.item.id]);
+    return true;
+  });
+  return ok ? c.json({ ok: true }) : fail(c, 409, 'An item needs at least one photo that is not a label');
+});
+
+// Goes back to an earlier photo. The one it takes over from is kept as an earlier photo in turn.
+app.post('/photos/:id/use', async (c) => {
+  const id = c.req.param('id');
+  if (!isUuid(id)) return fail(c, 400, 'Bad photo');
+  const ok = await transaction(async (db) => {
+    const at = await lockPhoto(db, id);
+    if (!at) return false;
+    if (at.current) return true;
+    const head = at.heads.find((h) => versionsOf(h, at.photos).includes(at.photo))!;
+    await db.query('update photos set replaces_photo_id = $2 where replaces_photo_id = $1', [id, at.photo.replaces]);
+    await db.query('update photos set replaces_photo_id = $2, kind = $3 where id = $1', [id, head.id, head.kind]);
+    if (at.item.main_photo_id === head.id) await db.query('update items set main_photo_id = $2 where id = $1', [at.item.id, id]);
+    return true;
+  });
+  return ok ? c.json({ ok: true }) : fail(c, 404, 'Photo not found');
+});
+
+app.post('/items/archive', async (c) => {
+  const { itemIds, archived } = await readBody(c);
+  const ids = Array.isArray(itemIds) ? [...new Set(itemIds)] : [];
+  if (!ids.length || ids.length > 200 || !ids.every(isUuid) || typeof archived !== 'boolean') return fail(c, 400, 'Pick at least one item');
   const { rowCount } = await pool.query(
-    `update items set main_photo_id = $1, updated_at = now()
-      where id = (select item_id from photos where id = $1 and uploaded_at is not null)`, [id]);
-  return rowCount ? c.json({ ok: true }) : fail(c, 404, 'Photo not found');
+    `update items set archived_at = case when $2 then coalesce(archived_at, now()) end, updated_at = now()
+      where id = any($1::uuid[]) and merged_into is null`, [ids, archived]);
+  return c.json({ changed: rowCount });
 });
 
 // "Same item": photos move to the first item. Its blank details are filled from the others, never replaced.
@@ -272,7 +382,7 @@ app.post('/items/group', async (c) => {
   if (ids.length < 2 || ids.length > 50 || !ids.every(isUuid)) return fail(c, 400, 'Pick at least two items');
   const groupingId = await transaction(async (db) => {
     const { rows } = await db.query(
-      `select id, main_photo_id, type, color, pattern, brand, size, material from items
+      `select id, main_photo_id, name, type, color, pattern, brand, size, material from items
         where id = any($1::uuid[]) and archived_at is null and merged_into is null order by id for update`, [ids]);
     if (rows.length !== ids.length) return null;
     const [keep, ...rest] = ids.map((id) => rows.find((r) => r.id === id));
@@ -306,13 +416,15 @@ app.post('/groupings/:id/undo', async (c) => {
   const ok = await transaction(async (db) => {
     const { rows: [g] } = await db.query('select keep_id, filled, members from groupings where id = $1 for update', [id]);
     if (!g) return false;
-    const { rows: [keep] } = await db.query('select main_photo_id from items where id = $1 and merged_into is null for update', [g.keep_id]);
+    const { rows: [keep] } = await db.query('select id from items where id = $1 and merged_into is null and archived_at is null for update', [g.keep_id]);
     if (!keep) return false;
     const members = g.members as { itemId: string; mainPhotoId: string; photoIds: string[] }[];
     const moving = members.flatMap((m) => m.photoIds);
-    const { rows: here } = await db.query('select id from photos where item_id = $1 order by created_at, id', [g.keep_id]);
+    const { rows: here } = await db.query('select id, replaces_photo_id as replaces from photos where item_id = $1', [g.keep_id]);
     const present = new Set(here.map((p) => p.id));
     const stays = here.filter((p) => !moving.includes(p.id));
+    // A photo and the one it replaced must never end up in different items.
+    if (here.some((p) => p.replaces && moving.includes(p.id) !== moving.includes(p.replaces))) return false;
     // If photos were split out or deleted since, there is no longer one clear state to return to.
     if (!moving.every((p) => present.has(p)) || !stays.length) return false;
     for (const m of members) {
@@ -322,7 +434,7 @@ app.post('/groupings/:id/undo', async (c) => {
     for (const f of FIELDS) {
       if (g.filled[f]) await db.query(`update items set ${f} = null where id = $1 and ${f} = $2`, [g.keep_id, g.filled[f]]);
     }
-    if (moving.includes(keep.main_photo_id)) await db.query('update items set main_photo_id = $2 where id = $1', [g.keep_id, stays[0].id]);
+    await fixMain(db, [g.keep_id, ...members.map((m) => m.itemId)]);
     await db.query('delete from groupings where id = $1', [id]);
     return true;
   });
@@ -333,22 +445,20 @@ app.post('/photos/:id/split', async (c) => {
   const id = c.req.param('id');
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
   const newId = await transaction(async (db) => {
-    const { rows: [p] } = await db.query('select item_id from photos where id = $1 and uploaded_at is not null', [id]);
-    if (!p) return null;
-    await db.query('select id from items where id = $1 for update', [p.item_id]);
-    const { rows: others } = await db.query(
-      'select id from photos where item_id = $1 and id <> $2 and uploaded_at is not null order by created_at, id', [p.item_id, id]);
-    if (!others.length) return null;
+    const at = await lockPhoto(db, id);
+    if (!at?.current || at.heads.length < 2) return null;
     const itemId = randomUUID();
     await db.query('insert into items (id, main_photo_id) values ($1, $2)', [itemId, id]);
-    await db.query('update photos set item_id = $2 where id = $1', [id, itemId]);
-    await db.query('update items set main_photo_id = $2, updated_at = now() where id = $1 and main_photo_id = $3', [p.item_id, others[0].id, id]);
+    await db.query(`update photos set item_id = $2, kind = 'garment' where id = any($1::uuid[])`,
+      [versionsOf(at.photo, at.photos).map((p) => p.id), itemId]);
+    await fixMain(db, [at.item.id]);
     return itemId;
   });
   return newId ? c.json({ id: newId }) : fail(c, 409, 'That photo is already on its own');
 });
 
-// Permanent. The app asks the owner to confirm first. An item is removed once its last photo is gone.
+// Permanent. The app asks the owner to confirm first. Deleting a photo also deletes the earlier ones it replaced.
+// An item is removed once its last photo is gone.
 app.post('/delete', async (c) => {
   const body = await readBody(c);
   const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v)] : []);
@@ -362,17 +472,17 @@ app.post('/delete', async (c) => {
         order by id for update`, [itemIds, photoIds]);
     const touched = items.map((i) => i.id);
     const { rows: photos } = await db.query(
-      `select id, full_key, thumb_key, mask_key, thumb_mask_key from photos
-        where uploaded_at is not null and (item_id = any($1::uuid[]) or id = any($2::uuid[]))`, [itemIds, photoIds]);
+      `with recursive gone as (
+         select id, replaces_photo_id from photos where uploaded_at is not null and (item_id = any($1::uuid[]) or id = any($2::uuid[]))
+         union
+         select p.id, p.replaces_photo_id from photos p join gone g on p.id = g.replaces_photo_id
+       ) select id, full_key, thumb_key, mask_key, thumb_mask_key from photos where id in (select id from gone)`, [itemIds, photoIds]);
     if (!photos.length) return [];
     const ids = photos.map((p) => p.id);
     await db.query('update items set main_photo_id = null, updated_at = now() where main_photo_id = any($1::uuid[])', [ids]);
     await db.query('update photos set replaces_photo_id = null where replaces_photo_id = any($1::uuid[])', [ids]);
     await db.query('delete from photos where id = any($1::uuid[])', [ids]);
-    await db.query(
-      `update items i set main_photo_id =
-         (select p.id from photos p where p.item_id = i.id and p.uploaded_at is not null order by p.created_at, p.id limit 1)
-        where i.id = any($1::uuid[]) and i.main_photo_id is null`, [touched]);
+    await fixMain(db, touched);
     // Remove emptied items, along with the empty records of anything once merged into them.
     await db.query(
       `with recursive gone as (

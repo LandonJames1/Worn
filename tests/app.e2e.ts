@@ -1,15 +1,15 @@
-import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
-
-test.describe.configure({ mode: 'serial' });
+import { devices, expect, test, webkit } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 
 async function signIn(page: Page) {
   await page.goto('');
   await page.getByLabel('Email').fill(process.env.WORN_EMAIL!);
   await page.getByLabel('Password').fill(process.env.WORN_PASSWORD!);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByText('Photo storage')).toBeVisible();
+  await expect(tab(page, 'Settings')).toBeVisible();
+  await expect(page.getByText('Opening your closet')).toHaveCount(0);
 }
+const tab = (page: Page, name: string | RegExp) => page.getByRole('navigation').getByRole('link', { name });
 const tiles = (page: Page) => page.locator('.tile');
 const pick = (page: Page) => page.locator('input[type=file]');
 const uploaded = (page: Page, n: number) => expect(page.getByText(`${n} of ${n} photo${n === 1 ? '' : 's'} uploaded`)).toBeVisible({ timeout: 30_000 });
@@ -71,7 +71,7 @@ test('add 10 photos, group with undo, set details for several, and reopen', asyn
   await signIn(page);
   await pick(page).setInputFiles(await photos(page, 10));
   await uploaded(page, 10);
-  await expect(page.getByRole('heading', { name: 'Needs review' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Review' })).toBeVisible();
   await expect(tiles(page)).toHaveCount(10);
 
   await tiles(page).nth(0).click();
@@ -100,7 +100,7 @@ test('add 10 photos, group with undo, set details for several, and reopen', asyn
   await page.close();
   const again = await context.newPage();
   await again.goto('');
-  await expect(again.getByRole('link', { name: '6 new items to review' })).toBeVisible();
+  await expect(tab(again, 'Review, 6 new')).toBeVisible();
   await expect(again.getByRole('button', { name: /^White T-shirt/ })).toHaveCount(3);
   await expect(again.getByRole('group', { name: 'Items per row' }).getByRole('button', { name: '4' })).toHaveAttribute('aria-pressed', 'true');
 
@@ -120,7 +120,8 @@ test('add 10 photos, group with undo, set details for several, and reopen', asyn
   await again.getByRole('button', { name: 'Split out' }).click();
   await expect(again.getByRole('button', { name: 'Split out' })).toHaveCount(0);
 
-  await again.getByRole('link', { name: 'Closet' }).click();
+  await tab(again, 'Settings').click();
+  await expect(again.getByText('Photo storage')).toBeVisible();
   await again.getByRole('button', { name: 'Sign out' }).click();
   await expect(again.getByLabel('Password')).toBeVisible();
   const saved = () => again.evaluate(() => caches.keys().then((k) => k.filter((x) => x.startsWith('worn-photos'))));
@@ -145,6 +146,7 @@ for (const scheme of ['light', 'dark'] as const) {
     // Again from the network, with nothing saved on the phone.
     await page.evaluate(async () => { for (const k of await caches.keys()) if (k.startsWith('worn-photos')) await caches.delete(k); });
     await page.reload();
+    await tab(page, /Review/).click();
     await looksRight('.tile .stage');
     await page.getByRole('link', { name: 'Look closer' }).click();
     await looksRight('.hero');
@@ -178,8 +180,191 @@ test('delete asks first, then removes items or a single photo', async ({ page })
   await expect(tiles(page)).toHaveCount(1);
   await page.getByRole('link', { name: 'Look closer' }).click();
   page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Delete photo' }).click();
+  await page.getByRole('button', { name: 'Delete item' }).click();
   await expect(page.getByText('Everything has a type.')).toBeVisible();
+});
+
+// Adds items with known details straight through the API, reusing real uploads made by the app.
+async function details(request: APIRequestContext, sets: object[]) {
+  const headers = { authorization: `Bearer ${token}` };
+  const { items } = await (await request.get(`${api}/items`, { headers })).json();
+  expect(items).toHaveLength(sets.length);
+  for (const [i, set] of sets.entries()) await request.post(`${api}/items/details`, { headers, data: { itemIds: [items[i].id], set } });
+}
+
+test('search, filter, archive, and undo in the closet', async ({ page, request }) => {
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 3));
+  await uploaded(page, 3);
+  await details(request, [{ type: 'T-shirt', color: 'White', brand: 'Gap' }, { type: 'Jeans', color: 'Blue' }, { type: 'Coat', color: 'Blue' }]);
+  await page.goto('');
+  await page.reload();
+  await expect(tiles(page)).toHaveCount(3);
+  const search = page.getByRole('searchbox');
+  await search.fill('blue');
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(page.getByText('2 of 3 items')).toBeVisible();
+  await page.getByRole('button', { name: 'Filter' }).click();
+  await page.getByRole('button', { name: 'Coat, 1 item' }).click();
+  await page.getByRole('button', { name: 'Show 1 item' }).click();
+  await expect(tiles(page)).toHaveCount(1);
+
+  // Opening an item and coming back keeps the search and filter.
+  await tiles(page).click();
+  await expect(page.getByRole('heading', { name: 'Blue coat' })).toBeVisible();
+  await tab(page, 'Closet').click();
+  await expect(search).toHaveValue('blue');
+  await page.getByRole('button', { name: 'Remove filter: Coat' }).click();
+  await expect(tiles(page)).toHaveCount(2);
+
+  // Select all only takes what is showing.
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(page.getByText('Archived 2 items')).toBeVisible();
+  await expect(page.getByText('Nothing in your closet matches.')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(tiles(page)).toHaveCount(2);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await page.getByRole('button', { name: 'Filter' }).click();
+  await page.getByRole('button', { name: 'No brand, 2 items' }).click();
+  await page.getByRole('button', { name: 'Show 2 items' }).click();
+  await tiles(page).first().click();
+  await page.getByRole('button', { name: 'Archive item' }).click();
+  await expect(tiles(page)).toHaveCount(1);
+  await tab(page, 'Archive').click();
+  await tiles(page).click();
+  await page.getByRole('button', { name: 'Restore (1)' }).click();
+  await expect(page.getByText('Nothing is archived.')).toBeVisible();
+});
+
+test('add a label, replace a photo, and go back to the earlier one', async ({ page }) => {
+  await signIn(page);
+  const files = await photos(page, 3);
+  await pick(page).setInputFiles(files[0]);
+  await uploaded(page, 1);
+  await page.getByRole('link', { name: 'Look closer' }).click();
+  const choose = async (button: string, file: (typeof files)[number]) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: button }).click();
+    await (await chooser).setFiles(file);
+  };
+  const strip = page.getByRole('group', { name: 'Photos' }).getByRole('button');
+  await choose('Add label photo', files[1]);
+  await expect(page.getByRole('button', { name: 'Photo 2, label' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Earlier photos' })).toHaveCount(0);
+  await choose('Replace photo', files[2]);
+  await expect(page.getByText('Photo replaced')).toBeVisible({ timeout: 20_000 });
+  await expect(strip).toHaveCount(2);
+  await page.getByRole('button', { name: 'Earlier photos' }).click();
+  await page.getByRole('button', { name: 'Use this one' }).click();
+  await expect(page.getByText('Changed to the earlier photo')).toBeVisible();
+  await expect(strip).toHaveCount(2);
+  await expect(strip.first()).toHaveAccessibleName('Photo 1, main');
+  await page.getByRole('button', { name: 'Earlier photos' }).click();
+  await expect(page.getByRole('button', { name: 'Use this one' })).toHaveCount(1);
+});
+
+test('name an item and find it, with the bottom bar always in place and nothing touching the edges', async ({ page }) => {
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 4));
+  await uploaded(page, 4);
+  const bar = page.getByRole('navigation');
+  const place = await bar.boundingBox();
+  const width = page.viewportSize()!.width;
+  const check = async () => {
+    const edges = await page.locator('main img, main button, main a, main h1, main input:not([hidden])').evaluateAll((all) => all
+      .filter((e) => !e.closest('nav') && !e.classList.contains('zoom')).map((e) => e.getBoundingClientRect()).filter((r) => r.width)
+      .flatMap((r) => [r.left, innerWidth - r.right]));
+    expect(edges.length).toBeGreaterThan(0);
+    // Headings span the page and pad their text instead.
+    expect(Math.min(...edges.filter((e) => e !== 0))).toBeGreaterThanOrEqual(6);
+    for (const img of await page.locator('main img').all()) {
+      const box = (await img.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(16);
+      expect(box.x + box.width).toBeLessThanOrEqual(width - 16);
+    }
+  };
+  await expect(page.locator('.tile img')).toHaveCount(4);
+  await check();
+
+  await tiles(page).first().click();
+  await expect(bar).toBeHidden();
+  await page.getByRole('button', { name: 'Details (1)' }).click();
+  await page.getByLabel('Name').fill("Dad's old jacket");
+  await page.getByRole('button', { name: 'Jacket', exact: true }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(tiles(page)).toHaveCount(3);
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await page.getByRole('button', { name: 'Details (3)' }).click();
+  await expect(page.getByLabel('Name')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Jacket', exact: true }).click();
+  await page.getByRole('button', { name: 'Save to 3 items' }).click();
+
+  await tab(page, 'Closet').click();
+  await expect(page.locator('.tile img')).toHaveCount(4);
+  for (const n of ['4', '3', '2']) {
+    await page.getByRole('button', { name: n, exact: true }).click();
+    await check();
+  }
+  await page.evaluate(() => scrollTo(0, 400));
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
+  expect(await bar.boundingBox()).toEqual(place);
+  await page.getByRole('searchbox').fill('dads old');
+  await expect(tiles(page)).toHaveCount(1);
+  await tiles(page).click();
+  await expect(page.getByRole('heading', { name: "Dad's old jacket" })).toBeVisible();
+  await expect(page.locator('.hero img')).toBeVisible();
+  await check();
+  expect(await bar.boundingBox()).toEqual(place);
+  await page.getByRole('button', { name: 'Open full size photo' }).click();
+  await expect(page.locator('.zoom img')).toBeVisible();
+  await check();
+});
+
+test('the closet opens without a connection, view only', async ({ request, baseURL }, info) => {
+  // Simulated private browsing, the default here, forgets saved photos on reload. A normal profile does not.
+  const open = () => webkit.launchPersistentContext(info.outputPath('profile'), { ...devices['iPhone 15'], baseURL });
+  let context = await open();
+  let page = await context.newPage();
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 2));
+  await uploaded(page, 2);
+  await details(request, [{ type: 'Shirt', color: 'Red' }, { type: 'Coat' }]);
+  await page.goto('');
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Red shirt, 1 photo' })).toBeVisible();
+  // Wait for the up-to-date closet to be saved on the phone.
+  await expect.poll(() => page.evaluate(async () => {
+    const hit = await caches.match('/Worn/test/photo-cache/closet');
+    return hit ? (await hit.json()).items.filter((i: { type: string | null }) => i.type).length : 0;
+  })).toBe(2);
+  await expect.poll(() => page.evaluate(async () => {
+    const all = await Promise.all((await caches.keys()).map(async (k) => (await (await caches.open(k)).keys()).map((r) => r.url)));
+    return all.flat().filter((u) => u.endsWith('/color')).length;
+  })).toBe(2);
+  // Close the app completely, then open it with no connection.
+  await context.close();
+  context = await open();
+  await context.setOffline(true);
+  page = await context.newPage();
+  await page.goto('');
+  await expect(page.getByText("You're offline")).toBeVisible();
+  await expect(page.locator('.tile img')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Add photos' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Select' })).toHaveCount(0);
+  await page.getByRole('searchbox').fill('red');
+  await tiles(page).click();
+  await expect(page.getByRole('heading', { name: 'Red shirt' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Edit|Delete|Archive|Replace/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open full size photo' }).click();
+  await expect(page.locator('.zoom img')).toBeVisible();
+  await context.setOffline(false);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.getByRole('button', { name: 'Close photo' }).click();
+  await expect(page.getByRole('button', { name: 'Edit details' })).toBeVisible();
+  await context.close();
 });
 
 test('a failed photo can be retried without redoing the rest', async ({ browser }) => {

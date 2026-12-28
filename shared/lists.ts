@@ -16,7 +16,7 @@ export const COLORS: Readonly<Record<string, string>> = {
 };
 export const PATTERNS: readonly string[] = ['Solid', 'Striped', 'Plaid', 'Graphic', 'Other'];
 
-export const FIELDS = ['type', 'color', 'pattern', 'brand', 'size', 'material'] as const;
+export const FIELDS = ['name', 'type', 'color', 'pattern', 'brand', 'size', 'material'] as const;
 export type Field = (typeof FIELDS)[number];
 export type Details = Record<Field, string | null>;
 export const CHOICES: Partial<Record<Field, readonly string[]>> = { type: TYPES, color: Object.keys(COLORS), pattern: PATTERNS };
