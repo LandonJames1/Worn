@@ -5,9 +5,10 @@ import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { CHOICES, FIELDS, FROM_LABEL, SUGGESTED, TEXT_LIMIT, TYPES, choicesFor, suits } from '../shared/lists';
+import { CHOICES, FIELDS, SUGGESTED, TEXT_LIMIT, TYPES, choicesFor, suits } from '../shared/lists';
 import type { Field, Suggestion } from '../shared/lists';
-import { MONTHLY_LIMIT_DOLLARS, NOTHING, claudeReady, explain, suggestDetails } from './claude';
+import { MONTHLY_LIMIT_DOLLARS, NOTHING, VERSION, claudeReady, explain, suggestDetails } from './claude';
+import type { PhotoKind } from './claude';
 import type { Outfit, Plans, Trip } from '../shared/plans';
 import type { Backup, BackupItem, BackupPhoto } from '../shared/backup';
 
@@ -216,9 +217,9 @@ async function spentThisMonth(): Promise<number> {
 // What Claude suggests for each item, and which photos it has not been asked about yet. A label wins over a guess from the garment.
 async function suggestions(itemId: string | null = null) {
   const { rows } = await pool.query(
-    `select i.id, i.main_photo_id as main, i.type is null as "noType", ${FROM_LABEL.map((f) => `i.${f} is null`).join(' or ')} as "noLabelInfo",
+    `select i.id, i.main_photo_id as main, i.type is null or i.name is null or i.material is null as wanting,
             json_agg(json_build_object('id', p.id, 'kind', p.kind, 'current', p.id not in ${REPLACED}, 'answer',
-              case when s.answered_at is not null and s.kind = p.kind then json_build_object(${SUGGESTED.map((f) => `'${f}', s.${f}`).join(', ')}) end)
+              case when s.answered_at is not null and s.kind = p.kind and s.version = case p.kind when 'label' then ${VERSION.label} else ${VERSION.garment} end then json_build_object(${SUGGESTED.map((f) => `'${f}', s.${f}`).join(', ')}) end)
               order by p.created_at, p.id) as photos
        from items i join photos p on p.item_id = i.id and p.uploaded_at is not null left join suggestions s on s.photo_id = p.id
       where i.merged_into is null and i.archived_at is null and ($1::uuid is null or i.id = $1)
@@ -232,10 +233,12 @@ async function suggestions(itemId: string | null = null) {
     const suggestion = answers.length ? { ...NOTHING } : null;
     if (suggestion) for (const f of SUGGESTED) suggestion[f] = answers.find((a) => a[f])?.[f] ?? null;
     const toAsk = [
-      ...(i.noType && !garment ? garments.filter((p) => p.id === i.main) : []),
-      ...(i.noLabelInfo ? labels.filter((p) => !p.answer) : []),
+      ...(i.wanting && !garment ? garments.filter((p) => p.id === i.main) : []),
+      ...labels.filter((p) => !p.answer),
     ].map((p) => p.id);
-    return [i.id as string, { suggestion, toAsk }];
+    // What Claude judged by eye. If that was accepted, a label may still correct it.
+    const guess = { brand: garment?.answer?.brand ?? null, material: garment?.answer?.material ?? null };
+    return [i.id as string, { suggestion, guess, toAsk }];
   }));
 }
 
@@ -258,7 +261,7 @@ app.get('/items', async (c) => {
   });
   const suggested = await suggestions();
   for (const item of rows) {
-    Object.assign(item, suggested.get(item.id) ?? { suggestion: null, toAsk: [] });
+    Object.assign(item, suggested.get(item.id) ?? { suggestion: null, guess: null, toAsk: [] });
     const all: Row[] = item.photos;
     const replaced = new Set(all.map((p) => p.replaces));
     const chains = all.filter((p) => !replaced.has(p.id)).map((p) => versionsOf(p, all));
@@ -391,13 +394,16 @@ app.post('/items/details', async (c) => {
   }
   if (!set.length) return fail(c, 400, 'Nothing to change');
   // Accepting a suggestion only fills blanks. If a detail was entered in the meantime, that one stays.
+  // "over" names an earlier guess that a label corrects. It is replaced only if it is still exactly that guess.
   const onlyBlank = body.onlyBlank === true;
-  if (ids.length > 1 && set.some(([f]) => f === 'name')) return fail(c, 400, 'Name one item at a time');
+  const over = body.over && typeof body.over === 'object' ? (body.over as Record<string, unknown>) : {};
+  const olds = set.map(([f]) => (typeof over[f] === 'string' ? over[f] : null));
+  if (ids.length > 1 && !body.onlyBlank && set.some(([f, v]) => f === 'name' && v)) return fail(c, 400, 'Name one item at a time');
   const changed = await transaction(async (db) => {
     // Field names come from the fixed list above, never from the request.
     const { rowCount } = await db.query(
-      `update items set ${set.map(([f], i) => (onlyBlank ? `${f} = coalesce(${f}, $${i + 2})` : `${f} = $${i + 2}`)).join(', ')}, updated_at = now()
-        where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [ids, ...set.map(([, v]) => v)]);
+      `update items set ${set.map(([f], i) => (onlyBlank ? `${f} = case when ${f} is null or ${f} = $${i + 2 + set.length} then $${i + 2} else ${f} end` : `${f} = $${i + 2}`)).join(', ')}, updated_at = now()
+        where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [ids, ...set.map(([, v]) => v), ...(onlyBlank ? olds : [])]);
     // A shirt's fit or sleeves mean nothing once it is marked as a bag.
     const pairs = (field: 'fit' | 'sleeves') => TYPES.flatMap((t) => choicesFor(field, t).map((v) => `${t}/${v}`));
     await db.query(
@@ -423,10 +429,10 @@ app.post('/suggestions', async (c) => {
   // Claims the photo first, so two phones asking at once pay only once. A claim that never got an answer expires.
   // A photo is asked about again only if it was marked as a label since, or stopped being one.
   const { rowCount: claimed } = await pool.query(
-    `insert into suggestions (photo_id, kind) values ($1, $2)
-     on conflict (photo_id) do update set asked_at = now(), answered_at = null, kind = excluded.kind
-       where suggestions.kind is distinct from excluded.kind
-          or (suggestions.answered_at is null and suggestions.asked_at < now() - interval '2 minutes')`, [photoId, photo.kind]);
+    `insert into suggestions (photo_id, kind, version) values ($1, $2, $3)
+     on conflict (photo_id) do update set asked_at = now(), answered_at = null, kind = excluded.kind, version = excluded.version
+       where suggestions.kind is distinct from excluded.kind or suggestions.version <> excluded.version
+          or (suggestions.answered_at is null and suggestions.asked_at < now() - interval '2 minutes')`, [photoId, photo.kind, VERSION[photo.kind as PhotoKind]]);
   if (!claimed) return reply();
   const answer = (s: Suggestion) => pool.query(
     `update suggestions set ${SUGGESTED.map((f, i) => `${f} = $${i + 3}`).join(', ')}, answered_at = now() where photo_id = $1 and kind = $2`,
@@ -446,6 +452,16 @@ app.post('/suggestions', async (c) => {
     await answer(NOTHING);
   }
   return reply();
+});
+
+// Clears what was suggested for an item. It is not asked about again.
+app.post('/suggestions/dismiss', async (c) => {
+  const { itemId } = await readBody(c);
+  if (!isUuid(itemId)) return fail(c, 400, 'Bad item');
+  await pool.query(
+    `update suggestions set ${SUGGESTED.map((f) => `${f} = null`).join(', ')}
+      where answered_at is not null and photo_id in (select id from photos where item_id = $1)`, [itemId]);
+  return c.json({ ok: true });
 });
 
 app.post('/photos/:id/main', async (c) => {

@@ -39,10 +39,9 @@ export const applies = (field: Field, type: string | null | undefined) => (field
 export const suits = (field: Field, value: string, type: string | null | undefined) =>
   (field !== 'fit' && field !== 'sleeves') || !type || choicesFor(field, type).includes(value);
 
-// What Claude may suggest. From a garment, only what can be seen. From a label, only what is printed on it.
-export const FROM_GARMENT = ['type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'material'] as const;
+// What Claude may suggest. From a garment, its best judgment. From a label, only what is printed on it.
+export const FROM_GARMENT = ['type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'material', 'name'] as const;
 export const FROM_LABEL = ['brand', 'size', 'material'] as const;
-export const VISIBLE_MATERIALS: readonly string[] = ['Denim', 'Leather', 'Corduroy', 'Knit'];
-export const SUGGESTED = ['type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size', 'material'] as const;
+export const SUGGESTED = ['name', 'type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size', 'material'] as const;
 export type Suggestion = Record<(typeof SUGGESTED)[number], string | null>;
 export const TEXT_LIMIT = 80;

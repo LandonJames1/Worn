@@ -19,9 +19,9 @@ export const fakeClaude: typeof fetch = async (_url, init) => {
   const answers: Record<string, object> = {
     unsure: { color: 'Purplish' },
     // Things that do not go together, or do not fit, must be left out.
-    odd: { type: 'Jeans', fit: 'Boxy', sleeves: 'Long sleeve', brand: 'x'.repeat(200), material: '100% cotton' },
+    odd: { type: 'Jeans', fit: 'Boxy', sleeves: 'Long sleeve', brand: 'x'.repeat(200), material: '100% cotton', name: 'Jeans' },
     '': 'size' in unsure ? { brand: 'Gap', size: 'M', material: '80% cotton, 20%\n polyester' }
-      : { type: 'Shirt', fit: 'Boxy', sleeves: 'Short sleeve', color: 'Navy', pattern: 'Striped' },
+      : { type: 'Shirt', fit: 'Boxy', sleeves: 'Short sleeve', color: 'Navy', pattern: 'Striped', material: 'Nylon, water resistant', name: 'Navy Rain Shirt' },
   };
   const answer = { ...unsure, ...(answers[asked] ?? {}) };
   return json(200, {

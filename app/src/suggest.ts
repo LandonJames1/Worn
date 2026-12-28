@@ -1,33 +1,53 @@
 import { useEffect, useRef, useState } from 'react';
 import { SUGGESTED } from '../../shared/lists';
 import type { Suggestion } from '../../shared/lists';
-import { ApiError, api, isSignedIn, loadFull, loadThumb } from './api';
+import { ApiError, api, isSignedIn, loadFull } from './api';
 import type { Closet, Item, Photo } from './api';
 import { fit } from './cutout';
 
-// Big enough to tell a color and a pattern, or to read small print, and small enough to cost almost nothing.
-const SIDE = { garment: 560, label: 1400 };
+// Big enough to show a pattern, a fabric's texture, or small print, and small enough to cost almost nothing.
+const SIDE = { garment: 1120, label: 1400 };
 const AT_ONCE = 3;
 
 export const waitingForReview = (closet: Closet) => closet.items.filter((i) => !i.type && !i.archived);
 
-// Suggestions are only offered for details that are still blank.
+// Offered only for blank details, or where a label corrects what Claude judged by eye.
 export function suggestedFor(item: Item): Partial<Suggestion> {
-  return Object.fromEntries(SUGGESTED.filter((f) => !item[f] && item.suggestion?.[f]).map((f) => [f, item.suggestion![f]]));
+  return Object.fromEntries(SUGGESTED.filter((f) => {
+    const now = item[f];
+    const next = item.suggestion?.[f];
+    return next && next !== now && (!now || ((f === 'brand' || f === 'material') && item.guess?.[f] === now));
+  }).map((f) => [f, item.suggestion![f]]));
 }
+
+// Accepts what is offered for these items. Gives back a way to undo it.
+export async function acceptSuggestions(items: Item[]) {
+  // Items with the same suggestions are saved together.
+  const groups = new Map<string, string[]>();
+  for (const i of items) {
+    const set = suggestedFor(i);
+    const before = Object.fromEntries(Object.keys(set).map((f) => [f, i[f as keyof Suggestion] ?? null]));
+    const key = JSON.stringify([set, before]);
+    groups.set(key, [...(groups.get(key) ?? []), i.id]);
+  }
+  const all = [...groups].map(([key, itemIds]) => ({ itemIds, set: JSON.parse(key)[0], before: JSON.parse(key)[1] }));
+  await Promise.all(all.map(({ itemIds, set, before }) => api('/items/details', { itemIds, set, onlyBlank: true, over: before })));
+  return () => Promise.all(all.map(({ itemIds, before }) => api('/items/details', { itemIds, set: before })));
+}
+
 // "Navy boxy shirt, short sleeve, striped". Every suggested detail is shown, so nothing is accepted unseen.
 export function inWords({ type, fit, sleeves, color, pattern, brand, size, material }: Partial<Suggestion>) {
   const lower = (s?: string | null) => (s === 'T-shirt' ? s : s?.toLowerCase());
   const said = [
     [color, fit, type].filter(Boolean).map((w, i) => (i ? lower(w) : w)).join(' ') + (fit && !type ? ' fit' : ''),
-    lower(sleeves), pattern === 'Other' ? 'other pattern' : lower(pattern), material, brand, size && `size ${size}`,
+    lower(sleeves), pattern === 'Other' ? 'other pattern' : lower(pattern), /\d/.test(material ?? '') ? material : lower(material), brand, size && `size ${size}`,
   ].filter(Boolean).join(', ');
   return said.charAt(0).toUpperCase() + said.slice(1);
 }
 
 // A small temporary copy on plain gray, because a cutout's saved colors do not show its shape. The saved photo is not touched.
 async function smallCopy(photo: Photo) {
-  const { color, mask } = await (photo.kind === 'label' ? loadFull(photo) : loadThumb(photo));
+  const { color, mask } = await loadFull(photo);
   const urls = [color, mask].map((b) => b && URL.createObjectURL(b));
   const open = async (url: string) => { const img = new Image(); img.src = url; await img.decode(); return img; };
   const canvas = document.createElement('canvas');

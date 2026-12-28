@@ -4,7 +4,7 @@ import type { Item } from './api';
 import { archive, usedIn } from './closet';
 import type { Shared } from './closet';
 import { DetailsSheet, LABEL } from './details';
-import { inWords, suggestedFor } from './suggest';
+import { acceptSuggestions, inWords, suggestedFor } from './suggest';
 import { FIELDS, applies } from '../../shared/lists';
 import { Full, Icon, QuickRow, Sheet, Thumb, message, plural, title } from './ui';
 import type { Quick } from './ui';
@@ -88,12 +88,16 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add, helpe
       {canChange && !!item.toAsk?.length && helper.left > 0 && <p className="hint pad" role="status">Claude is looking at this…</p>}
       {canChange && !!item.toAsk?.length && helper.problem && <p className="pad notice" role="status">No suggestions right now. {helper.problem} <button className="word" onClick={helper.retry}>Try again</button></p>}
       {offered.length > 0 && (
-        <div className="offer beside"><p><span>Claude suggests</span><b>{inWords(offer)}</b></p>
+        <div className="offer beside"><p><span>Claude suggests</span>{offer.name && <b>{offer.name}</b>}<b>{inWords(offer)}</b></p>
           <button disabled={busy} onClick={() => act(async () => {
-            await api('/items/details', { itemIds: [item.id], set: offer, onlyBlank: true });
+            const undo = await acceptSuggestions([item]);
             await reload();
-            say({ text: 'Accepted', undo: () => api('/items/details', { itemIds: [item.id], set: Object.fromEntries(offered.map((f) => [f, null])) }) });
-          })}>Accept</button></div>
+            say({ text: 'Accepted', undo });
+          })}>Accept</button>
+          <button className="square plain" aria-label="Dismiss suggestions" disabled={busy} onClick={() => act(async () => {
+            await api('/suggestions/dismiss', { itemId: item.id });
+            await reload();
+          })}><Icon name="x" /></button></div>
       )}
       <dl className="pad">{FIELDS.filter((f) => f !== 'name' && (item[f] || applies(f, item.type))).map((f) => <div key={f}><dt>{LABEL[f]}</dt><dd className={item[f] ? '' : 'none'}>{item[f] ?? 'Not added'}</dd></div>)}</dl>
       {zoom && <button className="zoom" aria-label="Close photo" onClick={() => setZoom(false)}><Full photo={photo} /><span className="square"><Icon name="x" /></span></button>}

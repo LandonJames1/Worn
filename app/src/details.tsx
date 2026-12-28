@@ -24,6 +24,8 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
   const changed = FIELDS.filter((f) => f in set);
   // Offered only when Claude suggests the same for every item being edited.
   const offers = items.map(suggestedFor);
+  // Names are given one item at a time.
+  if (items.length > 1) offers.forEach((o) => { delete o.name; });
   const offer = offers.every((o) => JSON.stringify(o) === JSON.stringify(offers[0])) && Object.keys(offers[0]).some((f) => !(f in set)) ? offers[0] : {};
   const leave = () => {
     if (!changed.length || confirm('Close without saving these details?')) close();
@@ -65,7 +67,7 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
     }>
       {error && <p role="alert">{error}</p>}
       {Object.keys(offer).length > 0 && (
-        <div className="offer"><p><span>Claude suggests</span><b>{inWords(offer)}</b></p>
+        <div className="offer"><p><span>Claude suggests</span>{offer.name && <b>{offer.name}</b>}<b>{inWords(offer)}</b></p>
           <button onClick={() => setSet((s) => tidy({ ...offer, ...s }))}>Use</button></div>
       )}
       {items.length === 1 && text('name')}

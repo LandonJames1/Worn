@@ -9,7 +9,7 @@ import type { Closet, Item } from './api';
 import { DetailsSheet, LABEL } from './details';
 import { CAN_MISS, EVERYTHING, FACETS, filtersOn, flip, groupOf, matches, missingCount, narrowed, options } from './filter';
 import type { View } from './filter';
-import { inWords, suggestedFor, waitingForReview } from './suggest';
+import { acceptSuggestions, inWords, suggestedFor, waitingForReview } from './suggest';
 import type { Helper } from './suggest';
 import type { Target } from './upload';
 import { Icon, Sheet, Swatch, Tile, message, plural } from './ui';
@@ -44,20 +44,10 @@ function usePicking({ closet, reload, say }: Shared, visible: Item[], place: 'cl
   const n = items.length;
   const offered = place === 'review' ? items.filter((i) => Object.keys(suggestedFor(i)).length) : [];
   const accept = async () => {
-    // Items with the same suggestions are saved together.
-    const groups = new Map<string, string[]>();
-    for (const i of offered) {
-      const key = JSON.stringify(suggestedFor(i));
-      groups.set(key, [...(groups.get(key) ?? []), i.id]);
-    }
-    const each = (work: (itemIds: string[], set: object) => Promise<unknown>) => Promise.all([...groups].map(([key, ids]) => work(ids, JSON.parse(key))));
     try {
-      await each((itemIds, set) => api('/items/details', { itemIds, set, onlyBlank: true }));
+      const undo = await acceptSuggestions(offered);
       setPicked([]);
-      say({
-        text: `Accepted for ${plural(offered.length, 'item')}`,
-        undo: () => each((itemIds, set) => api('/items/details', { itemIds, set: Object.fromEntries(Object.keys(set).map((f) => [f, null])) })),
-      });
+      say({ text: `Accepted for ${plural(offered.length, 'item')}`, undo });
     } finally { await reload(); }
   };
   // Takes the place of the bottom bar while something is picked.
@@ -122,7 +112,7 @@ function PickGrid({ items, pick, offline }: { items: Item[]; pick: Pick; offline
       <div className="grid cols3">
         {items.map((item) => (
           <div className="cell" key={item.id}>
-            <Tile item={item} picking={!offline} picked={pick.picked.includes(item.id)} caption={false} note={inWords(suggestedFor(item))}
+            <Tile item={item} picking={!offline} picked={pick.picked.includes(item.id)} caption={false} note={inWords(suggestedFor(item))} noteName={suggestedFor(item).name}
               onClick={() => (offline ? void (location.hash = `#/item/${item.id}`) : pick.toggle(item.id))} />
             {!offline && <a className="open" href={`#/item/${item.id}`} aria-label="Look closer"><Icon name="expand" /></a>}
           </div>

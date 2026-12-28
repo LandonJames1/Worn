@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/unknown'],
   ];
   for (const [path, body] of calls) {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -327,10 +327,10 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
   const ask = (photoId: string, image = picture()) => call('/suggestions', { photoId, image });
   type Suggested = { type: string | null; color: string | null; pattern: string | null; suggestion: unknown };
   const now = async (photo: string) => (await itemOf(photo)) as unknown as Suggested;
-  const none = { brand: null, size: null, material: null };
+  const none = { name: null, brand: null, size: null, material: null };
   const blank = { type: null, fit: null, sleeves: null, color: null, pattern: null, ...none };
-  const seen = { type: 'Shirt', fit: 'Boxy', sleeves: 'Short sleeve', color: 'Navy', pattern: 'Striped' };
-  const shirt = { ...seen, ...none };
+  const seen = { type: 'Shirt', fit: 'Boxy', sleeves: 'Short sleeve', color: 'Navy', pattern: 'Striped', name: 'Navy Rain Shirt', material: 'Nylon, water resistant' };
+  const shirt = { ...none, ...seen };
   const before = await ai();
   expect(before).toMatchObject({ ready: true, limit: 5 });
 
@@ -355,11 +355,17 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
   expect(await toAsk()).toEqual([]);
   await call(`/photos/${label}/kind`, { kind: 'label' });
   expect(await toAsk()).toEqual([label]);
+  const guessed = 'Nylon, water resistant';
   const printed = { brand: 'Gap', size: 'M', material: '80% cotton, 20% polyester' };
   expect(await (await ask(label)).json()).toEqual({ suggestion: { ...seen, ...printed } });
   expect(await toAsk()).toEqual([]);
   await call('/items/details', { itemIds: [item], set: { size: 'L' } });
   await call('/items/details', { itemIds: [item], set: printed, onlyBlank: true });
+  expect(await now(a)).toMatchObject({ brand: 'Gap', size: 'L', material: guessed });
+  // A label may correct Claude's own guess, but only while it is still that guess.
+  await call('/items/details', { itemIds: [item], set: printed, onlyBlank: true, over: { material: 'Something else' } });
+  expect(await now(a)).toMatchObject({ material: guessed });
+  await call('/items/details', { itemIds: [item], set: printed, onlyBlank: true, over: { material: guessed, size: null } });
   expect(await now(a)).toMatchObject({ ...seen, color: 'Black', ...printed, size: 'L' });
   expect((await ask(crypto.randomUUID())).status).toBe(404);
   // Fit and sleeves go away when the type no longer has them.
@@ -383,6 +389,14 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
   }
   const odd = await upload();
   expect(await (await ask(odd, picture('odd'))).json()).toEqual({ suggestion: { ...blank, type: 'Jeans' } });
+  // Dismissed suggestions are gone, and are not paid for again.
+  expect((await call('/suggestions/dismiss', { itemId: item })).status).toBe(200);
+  expect(await now(a)).toMatchObject({ suggestion: blank, toAsk: [], type: 'Bag' });
+  // Several items can take the same suggested name, but naming several at once by hand is still refused.
+  const pair = await Promise.all([upload(), upload()].map(async (p) => (await itemOf(await p)).id));
+  expect((await call('/items/details', { itemIds: pair, set: { name: 'Rain Jacket' } })).status).toBe(400);
+  expect((await call('/items/details', { itemIds: pair, set: { name: 'Rain Jacket' }, onlyBlank: true })).status).toBe(200);
+  expect((await call('/items/details', { itemIds: pair, set: { name: null } })).status).toBe(200);
   for (const image of ['', 'aGVsbG8=', `/9j/${'A'.repeat(1_600_000)}`]) expect((await ask(b, image)).status).toBe(400);
   // Deleting a photo with a suggestion still works.
   expect((await call('/delete', { photoIds: [a] })).status).toBe(200);

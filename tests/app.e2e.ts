@@ -189,7 +189,7 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
 
   broken = false;
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText('Navy boxy shirt, short sleeve, striped?')).toHaveCount(5);
+  await expect(page.getByText('Navy boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(5);
   await expect(page.getByText('out of credit')).toHaveCount(0);
   await expect(page.getByText('Claude is looking')).toHaveCount(0);
   await page.screenshot({ path: 'test-results/suggest-review.png' });
@@ -207,7 +207,7 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
     const at = (fx: number, fy: number) => [...x.getImageData(img.width * fx, img.height * fy, 1, 1).data].slice(0, 3);
     return { size: [img.width, img.height], corner: at(0.05, 0.05), middle: at(0.5, 0.5) };
   }, sent[0]);
-  expect(copy.size).toEqual([420, 560]);
+  expect(copy.size).toEqual([841, 1120]);
   expect(near(copy.corner, [196, 196, 196]) && near(copy.middle, [246, 246, 246]), JSON.stringify(copy)).toBe(true);
 
   // Accept two, and undo.
@@ -265,12 +265,14 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   const read = sent.length;
   await photoAction(page, 'This is a label');
   await expect(page.getByText('80% cotton, 20% polyester, Gap, size M')).toBeVisible();
+  await expect(page.getByText('Navy Rain Shirt')).toBeVisible();
   expect(sent).toHaveLength(read + 1);
   expect(await page.evaluate(async (b64) => { const i = new Image(); i.src = `data:image/jpeg;base64,${b64}`; await i.decode(); return i.height; }, sent[read])).toBe(1400);
   await page.screenshot({ path: 'test-results/suggest-label.png' });
   await page.getByRole('button', { name: 'Accept' }).click();
   await expect(page.locator('dd', { hasText: '80% cotton, 20% polyester' })).toBeVisible();
   await expect(page.getByText('Claude suggests')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Navy Rain Shirt' })).toBeVisible();
   await tab(page, /Closet/).click();
   await page.getByRole('link', { name: 'to review' }).click();
 
@@ -278,7 +280,7 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   const before = asked;
   await page.reload();
   await expect(tiles(page)).toHaveCount(3);
-  await expect(page.getByText('Navy boxy shirt, short sleeve, striped?')).toHaveCount(3);
+  await expect(page.getByText('Navy boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(3);
   await tab(page, 'Settings').click();
   await expect(page.getByText('of $5 used this month')).toBeVisible();
   await page.getByText('used this month').scrollIntoViewIfNeeded();

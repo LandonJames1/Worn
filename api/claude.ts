@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { CHOICES, FROM_GARMENT, FROM_LABEL, SUGGESTED, TEXT_LIMIT, VISIBLE_MATERIALS, suits } from '../shared/lists';
+import { CHOICES, FROM_GARMENT, FROM_LABEL, SUGGESTED, TEXT_LIMIT, suits } from '../shared/lists';
 import type { Suggestion } from '../shared/lists';
 import { fakeClaude } from './fake-claude';
 
@@ -23,7 +23,8 @@ sleeves is only for tops.
 color is the main color of the fabric. Use Multicolor only when no single color stands out.
 pattern is Graphic for a printed picture, large logo, or words, and Solid for plain fabric, even with a small logo.
 brand only counts if its name is readable or its logo is unmistakable in the photo. Never work it out from the style.
-material only counts if it is plain to see. Never guess what a fabric is made of.
+material is your best judgment of the main fabric. Look closely at the weave or knit, texture, sheen, thickness, drape, wrinkles, seams, zippers, and trim, and consider what this kind of piece is usually made of. Name the fabric simply, such as Cotton jersey, Linen, Wool, Fleece, Nylon, Leather, or Denim. Add "water resistant" when the piece looks made for rain, for example a smooth coated or tightly woven shell, sealed or covered zippers, taped seams, or a storm flap: Nylon, water resistant. Never give percentages.
+name is what a clothing store would call this piece, in 2 to 4 words with capitals, such as Black Rain Jacket, Cream Cable Knit Sweater, or Light Wash Denim Jacket. Use what sets it apart: its purpose, material, or style. Leave out brand and size. If nothing sets it apart beyond its color, pattern, and type, answer ${UNSURE}.
 Answer ${UNSURE} for anything that does not apply or that you cannot see clearly.`;
 const LABEL = `You read clothing labels for a personal wardrobe app. Copy only what is printed on the label in the photo.
 size is the size as printed. If several countries are listed, give the US one.
@@ -35,11 +36,13 @@ const schema = (properties: Record<string, object>) => ({ type: 'object', proper
 const ASK = {
   garment: {
     system: GARMENT, fields: FROM_GARMENT,
-    schema: schema(Object.fromEntries(FROM_GARMENT.map((f) => [f, f === 'material' ? oneOf(VISIBLE_MATERIALS) : f === 'brand' ? word : oneOf(CHOICES[f]!)]))),
+    schema: schema(Object.fromEntries(FROM_GARMENT.map((f) => [f, CHOICES[f] ? oneOf(CHOICES[f]) : word]))),
   },
   label: { system: LABEL, fields: FROM_LABEL, schema: schema(Object.fromEntries(FROM_LABEL.map((f) => [f, word]))) },
 };
 export type PhotoKind = keyof typeof ASK;
+// Raise one of these after improving its question. Items that could benefit are then asked once more.
+export const VERSION: Record<PhotoKind, number> = { garment: 2, label: 1 };
 export const NOTHING = Object.fromEntries(SUGGESTED.map((f) => [f, null])) as Suggestion;
 
 export type Usage = { model: string; input: number; output: number; dollars: number };
@@ -49,9 +52,10 @@ export async function suggestDetails(jpegBase64: string, kind: PhotoKind): Promi
   const ask = ASK[kind];
   const reply = await claude!.messages.create({
     model: MODEL,
-    max_tokens: 300,
-    thinking: { type: 'disabled' },
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: ask.schema } },
+    max_tokens: 3000,
+    // Judging a fabric takes some thought. Copying a label does not.
+    thinking: { type: kind === 'garment' ? 'adaptive' : 'disabled' },
+    output_config: { effort: kind === 'garment' ? 'medium' : 'low', format: { type: 'json_schema', schema: ask.schema } },
     system: ask.system,
     messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpegBase64 } }] }],
   });
@@ -67,8 +71,13 @@ export async function suggestDetails(jpegBase64: string, kind: PhotoKind): Promi
   for (const f of ask.fields) {
     const raw = answer[f];
     const value = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
-    const choices = kind === 'garment' && f === 'material' ? VISIBLE_MATERIALS : CHOICES[f];
+    const choices = CHOICES[f];
     const good = choices ? choices.includes(value) : value.length <= TEXT_LIMIT && !/^(unsure|unknown|none|n\/a)?\.?$/i.test(value);
+    // Exact percentages can only come from a label.
+    if (kind === 'garment' && f === 'material' && /\d/.test(value)) continue;
+    // The app already says "Black jacket" by itself, so a name has to add something.
+    const known = [suggestion.color, suggestion.pattern, suggestion.type].join(' ').toLowerCase().split(' ');
+    if (f === 'name' && value.toLowerCase().split(' ').every((w) => known.includes(w))) continue;
     if (good && suits(f, value, suggestion.type)) suggestion[f] = value;
   }
   return { suggestion, usage };

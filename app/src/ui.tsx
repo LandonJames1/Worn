@@ -78,20 +78,20 @@ function Picture({ load, alt = '' }: { load: () => Promise<Part>; alt?: string }
 export const Thumb = ({ photo }: { photo: Version }) => <Picture key={photo.id} load={() => loadThumb(photo)} />;
 export const Full = ({ photo }: { photo: Version }) => <Picture key={photo.id} load={() => loadFull(photo)} alt="Full size photo" />;
 
-export function Tile({ item, picking, picked, onClick, lead, caption = true, note }: {
-  item: Item; picking?: boolean; picked?: boolean; onClick: () => void; lead?: boolean; caption?: boolean; note?: string;
+export function Tile({ item, picking, picked, onClick, lead, caption = true, note, noteName }: {
+  item: Item; picking?: boolean; picked?: boolean; onClick: () => void; lead?: boolean; caption?: boolean; note?: string; noteName?: string | null;
 }) {
   const facts = [item.name && item.type && describe(item), item.brand, item.size].filter(Boolean).join(', ');
   const n = item.photos.length;
   return (
     <button data-id={item.id} className={`tile${lead ? ' lead' : ''}`} aria-pressed={picking ? !!picked : undefined}
-      aria-label={`${title(item)}, ${plural(n, 'photo')}${note ? `, suggested: ${note}` : ''}`} onClick={onClick}>
+      aria-label={`${title(item)}, ${plural(n, 'photo')}${note || noteName ? `, suggested: ${[noteName, note].filter(Boolean).join(', ')}` : ''}`} onClick={onClick}>
       <span className="stage">
         <Thumb photo={mainPhoto(item)} />
         {picking && <span className="tick"><Icon name="check" /></span>}
         {n > 1 && <span className="count"><Icon name="stack" />{n}</span>}
       </span>
-      {note && <span className="note">{note}?</span>}
+      {(note || noteName) && <span className="note">{noteName && <b>{noteName}</b>}{note && `${note}?`}</span>}
       {caption && <span className="caption"><b>{title(item)}</b>{facts && <span>{facts}</span>}</span>}
     </button>
   );

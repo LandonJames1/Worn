@@ -212,3 +212,7 @@ dialog::backdrop { background: #0009; }
 .offer button { min-width: 72px; background: var(--ink); color: var(--bg); font-weight: 600; }
 .offer.beside { margin: 12px 16px; }
 .offer p { min-width: 0; overflow-wrap: anywhere; }
+.offer p { flex: 1; }
+.offer b + b { font-weight: 400; }
+.offer .plain { min-width: 44px; margin: 0 -6px 0 -8px; background: none; color: var(--ink); }
+.note b { display: block; color: var(--ink); font-style: normal; font-weight: 600; }

@@ -32,7 +32,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Uploading asks me for nothing except the photos.
 - Some items have one photo and some have several, such as front and back. Each item has one main photo, and I can change which one it is.
 - I fill in details in a review grid, where I can edit several items at once.
-- Claude suggests type, fit, sleeves, color, pattern, brand, and material for new photos, and reads brand, size, and material from label photos. Suggestions are stored apart from the item and only count once I accept them. Accepting fills blanks and never replaces what I entered.
+- Claude suggests a name, type, fit, sleeves, color, pattern, brand, and material for new photos, and reads brand, size, and material from label photos. Suggestions are stored apart from the item and only count once I accept them. Accepting fills blanks and never replaces what I entered.
 - Clothing photos may be sent to Anthropic for this.
 - Claude may cost up to $5 a month, and as little as possible. Use the cheapest model that does the job: Claude Haiku 5.5 for details.
 - Long-term goal: the app should help me dress better, not just track my closet.
@@ -80,8 +80,9 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 
 ## Data rules
 
-- Never invent details. If something is unknown, leave it blank.
-- Material from a garment photo may only be a suggestion of what is plainly visible: denim, leather, corduroy, or knit. Exact fabric comes only from a label, a product page, or me.
+- Never save invented details. If something is unknown, leave it blank.
+- Claude should try to judge the material from a garment photo, including whether it looks water resistant, and suggest it. It is a suggestion like any other. Percentages come only from a label, a product page, or me.
+- Claude suggests a specific name, such as "Black Rain Jacket", only when it says more than color, pattern, and type.
 - Claude suggests a brand only when its name or logo is readable.
 - Mark AI suggestions as suggestions until I approve them. Never overwrite something I entered.
 - Archive items by default. Permanent deletion needs a confirmation.
@@ -168,11 +169,13 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Outfits and trips keep pointing at an item after it is grouped into another, and show the item it became part of. This is why undo works for them too.
 - Outfit names and trip dates are optional. Deleting an outfit or trip never deletes clothes.
 - Deleting an item removes it from outfits and trips. Restoring that item from a backup does not put it back into outfits that still exist.
-- Neon branches `test-backup-step2`, `test-backup-step4`, `test-backup-step5`, `test-backup-stepA`, and `test-backup-fit` are copies of `test` from before tables changed.
+- Neon branches `test-backup-step2`, `test-backup-step4`, `test-backup-step5`, `test-backup-stepA`, `test-backup-fit`, and `test-backup-names` are copies of `test` from before tables changed.
 - The Claude key is a write-only secret on the Neon Function. Other deploys leave it as it is. It is never in the app, GitHub, or a file.
-- Claude is asked once per new item, about its main photo, after uploading. It is asked once about each photo marked as a label, sent at up to 1400 pixels so small print is readable. A label's answer wins over the garment's. The phone sends a temporary 560 pixel JPEG on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. The first real request cost $0.00012, before fit, brand, and material were added.
+- Claude is asked once per new item, about its main photo, after uploading. It is asked once about each photo marked as a label, sent at up to 1400 pixels so small print is readable. A label's answer wins over the garment's, and may replace an accepted brand or material only while it is still exactly Claude's guess. The phone sends a temporary JPEG of up to 1120 pixels on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. The first real request cost $0.00012, with the first, simpler question. The current one uses a larger photo and lets Claude think, so it costs more. Not measured yet.
 - The server stops asking once $5 is recorded in a calendar month (UTC). Each area counts separately, so the spending limit in the Claude Console is the real cap.
 - Suggestions are not included in backups.
+- `VERSION` in `api/claude.ts` goes up when a question improves. Items without a type, name, or material are then asked once more. Dismissed suggestions stay dismissed until then.
+- Neon's free plan allows 10 branches, and all 10 are in use. An old backup branch has to go before a new one can be made. Ask first.
 - Changing an item's type clears a fit or sleeves that the new type cannot have.
 - The bottom bar is replaced by the action buttons while items are picked.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
