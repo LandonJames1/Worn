@@ -7,7 +7,8 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 
 - Step 0 (plan): approved 2026-12-27.
 - Step 1 (phone test): confirmed working on the owner's iPhone 2026-12-27.
-- Step 2 (design): not started. Do not start until the owner says so.
+- Step 2 (design): look chosen 2026-12-27.
+- Step 3 (adding clothes): not started. Do not start until the owner says so. It begins with the transparent photo fix.
 
 ## What it is for
 
@@ -28,6 +29,9 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Only one photo and a type are required. Everything else can be blank.
 - New uploads have no type yet, so they wait in "Needs review" until I set one.
 - I can permanently delete a photo, an item, or several items at once. The app always asks first. Deleting an item's last photo deletes the item.
+- Design: Look 1's magazine style with Look 2's tools, meaning search and filter always visible and a choice of 2, 3, or 4 items per row. Prototypes are in `design/looks/`, rules in `design/README.md`.
+- My photos are edited in Gemini first. They are large PNG cutouts with transparent backgrounds. The app must never crop or visibly edit a photo.
+- Do not add an image package. Shrink photos using only what is built into Safari.
 - No photo editing in the app for now. I need to be able to replace a photo while the original is kept.
 - Grouping: each photo starts as its own item. I tap the matching photos, then "Same item", and they collapse into one card. Undo appears right away, and "Split out" on any photo works at any time.
 - Photo size: the app keeps a JPEG of up to 2048 pixels on the long side, plus a small thumbnail. This JPEG is what "original" means in the app. The full camera file stays in my camera roll.
@@ -121,6 +125,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Neon buckets allow every web address by default. Restrict them to the app's address.
 - Neon free plan, per project: 1 GB of database, 5 GB of files, 5 GB of transfer a month. Going over the transfer limit suspends the database. File storage counts all branches together, including the test branch.
 - Show photo storage used in the app. Monthly transfer has to be checked in Neon's console.
+- Known problem: the Step 1 upload code fills transparent backgrounds with white. Safari cannot save WebP. Proposed and tested on one real photo, waiting for approval: save the colors as a JPEG and the cutout shape as a small PNG, then combine them on the phone. 4.1 MB became about 0.46 MB including thumbnails, at the same dimensions.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
 - Resize photos on the phone and convert them to JPEG before uploading. Upload a few at a time, show progress, and allow retrying failures without redoing the rest.
 
