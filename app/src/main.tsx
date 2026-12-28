@@ -10,6 +10,7 @@ import { ItemPage } from './item';
 import { OutfitEditor, OutfitPage, OutfitsPage } from './outfits';
 import { SettingsPage } from './settings';
 import { TripItems, TripOutfits, TripPage, TripsPage } from './trips';
+import { useSuggestions } from './suggest';
 import { runUploads } from './upload';
 import type { Target, Upload } from './upload';
 import { Icon, message, plural } from './ui';
@@ -92,6 +93,7 @@ function App() {
       } else setError(message(e));
     }
   }, []);
+  const helper = useSuggestions(closet, setCloset, reload, running || offline || !!error);
   useEffect(() => whenSignedOut(() => { clearJob(); setSignedIn(false); setCloset(null); setError(''); setUploads([]); setToast(null); setView(EVERYTHING); setOffline(false); location.hash = ''; }), []);
   useEffect(() => {
     if (!signedIn) return;
@@ -172,7 +174,7 @@ function App() {
     if (next) void keepForOffline(next);
     return next;
   });
-  const shared: Shared | null = closet && { closet, update, reload, say: setToast, offline, panel, adding: running, add, view, setView };
+  const shared: Shared | null = closet && { closet, update, reload, say: setToast, offline, panel, helper, adding: running, add, view, setView };
   const show = (p: Shared) => {
     const gone = <div className="empty"><p>That is no longer here.</p><a className="main" href={page}>Go back</a></div>;
     if (kind === 'item') return <ItemPage key={id} {...p} item={item} />;

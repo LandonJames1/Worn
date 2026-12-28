@@ -3,6 +3,7 @@ import { COLORS, FIELDS, GROUPS, PATTERNS, TEXT_LIMIT } from '../../shared/lists
 import type { Details, Field } from '../../shared/lists';
 import { api } from './api';
 import type { Item } from './api';
+import { inWords, suggestedFor } from './suggest';
 import { Sheet, Swatch, message, plural } from './ui';
 
 export const LABEL: Record<Field, string> = { name: 'Name', type: 'Type', color: 'Color', pattern: 'Pattern', brand: 'Brand', size: 'Size', material: 'Material' };
@@ -16,6 +17,9 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
   const value = (f: Field) => (f in set ? set[f] ?? null : mixed(f) ? null : items[0][f]);
   const change = (f: Field, v: string | null) => setSet((s) => ({ ...s, [f]: v }));
   const changed = FIELDS.filter((f) => f in set);
+  // Offered only when Claude suggests the same for every item being edited.
+  const offers = items.map(suggestedFor);
+  const offer = offers.every((o) => JSON.stringify(o) === JSON.stringify(offers[0])) && Object.keys(offers[0]).some((f) => !(f in set)) ? offers[0] : {};
   const leave = () => {
     if (!changed.length || confirm('Close without saving these details?')) close();
   };
@@ -55,6 +59,10 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
       }}>{busy ? 'Saving…' : items.length === 1 ? 'Save' : `Save to ${plural(items.length, 'item')}`}</button>
     }>
       {error && <p role="alert">{error}</p>}
+      {Object.keys(offer).length > 0 && (
+        <div className="offer"><p><span>Claude suggests</span><b>{inWords(offer)}</b></p>
+          <button onClick={() => setSet((s) => ({ ...offer, ...s }))}>Use</button></div>
+      )}
       {items.length === 1 && text('name', "Optional, like Dad's old jacket")}
       {heading('type')}
       {Object.entries(GROUPS).map(([group, types]) => <div key={group}>{choices('type', types)}</div>)}

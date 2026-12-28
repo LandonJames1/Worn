@@ -19,7 +19,7 @@ const tiles = (page: Page) => page.locator('.tile');
 const pick = (page: Page) => page.locator('input[accept="image/*"]');
 const uploaded = (page: Page, n: number) => expect(page.getByText(`${n} of ${n} photo${n === 1 ? '' : 's'} uploaded`)).toBeVisible({ timeout: 30_000 });
 
-// Starts from an empty closet, so each test can count exactly. This only ever runs on the dev branch.
+// Starts from an empty closet, so each test can count exactly. This only ever runs on the restore branch, while the API tests use dev.
 const api = process.env.VITE_API_URL!;
 let token = '';
 test.beforeAll(async ({ request }) => {
@@ -162,6 +162,87 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await page.locator('.zoom img').evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([1728, 2302]);
   });
 }
+
+test('Claude suggests details, and nothing is saved until accepted', async ({ browser, request }) => {
+  // The service worker would answer before the made-up errors below could.
+  const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
+  const headers = { authorization: `Bearer ${token}` };
+  const saved = async () => ((await (await request.get(`${api}/items`, { headers })).json()).items as { type: string | null; color: string | null; pattern: string | null }[])
+    .map((i) => [i.type, i.color, i.pattern].join());
+  // Out of credit at first: the photos still arrive, and the app says why there are no suggestions. It does not keep trying.
+  let asked = 0;
+  let broken = true;
+  const sent: string[] = [];
+  await page.route('**/suggestions', (r) => {
+    asked++;
+    if (broken) return r.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, json: { error: 'Your Claude account is out of credit.' } });
+    sent.push(r.request().postDataJSON().image);
+    return r.continue();
+  });
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 5, 'cutout'));
+  await uploaded(page, 5);
+  await expect(page.getByText('out of credit')).toBeVisible();
+  expect(asked).toBeLessThanOrEqual(3);
+  await expect(tiles(page)).toHaveCount(5);
+
+  broken = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Navy shirt, striped?')).toHaveCount(5);
+  await expect(page.getByText('out of credit')).toHaveCount(0);
+  await expect(page.getByText('Claude is looking')).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/suggest-review.png' });
+  expect(await saved()).toEqual(Array(5).fill(',,'));
+  // Claude gets a small whole copy, with the clothing on plain gray.
+  expect(sent).toHaveLength(5);
+  const copy = await page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/jpeg;base64,${b64}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const x = c.getContext('2d')!;
+    x.drawImage(img, 0, 0);
+    const at = (fx: number, fy: number) => [...x.getImageData(img.width * fx, img.height * fy, 1, 1).data].slice(0, 3);
+    return { size: [img.width, img.height], corner: at(0.05, 0.05), middle: at(0.5, 0.5) };
+  }, sent[0]);
+  expect(copy.size).toEqual([420, 560]);
+  expect(near(copy.corner, [196, 196, 196]) && near(copy.middle, [246, 246, 246]), JSON.stringify(copy)).toBe(true);
+
+  // Accept two, and undo.
+  await tiles(page).nth(0).click();
+  await tiles(page).nth(1).click();
+  await page.screenshot({ path: 'test-results/suggest-picked.png' });
+  await page.getByRole('button', { name: 'Accept (2)' }).click();
+  await expect(tiles(page)).toHaveCount(3);
+  expect((await saved()).sort()).toEqual([',,', ',,', ',,', 'Shirt,Navy,Striped', 'Shirt,Navy,Striped']);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(tiles(page)).toHaveCount(5);
+  expect(await saved()).toEqual(Array(5).fill(',,'));
+
+  // Use a suggestion as a starting point, and correct part of it.
+  await tiles(page).nth(0).click();
+  await page.getByRole('button', { name: 'Details (1)' }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByText('Claude suggests')).toBeVisible();
+  await page.screenshot({ path: 'test-results/suggest-sheet.png' });
+  await sheet.getByRole('button', { name: 'Black' }).click();
+  await sheet.getByRole('button', { name: 'Use', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(tiles(page)).toHaveCount(4);
+  expect(await saved()).toContain('Shirt,Black,Striped');
+
+  // Coming back later does not pay again.
+  const before = asked;
+  await page.reload();
+  await expect(tiles(page)).toHaveCount(4);
+  await expect(page.getByText('Navy shirt, striped?')).toHaveCount(4);
+  await tab(page, 'Settings').click();
+  await expect(page.getByText('of the $5 monthly limit used')).toBeVisible();
+  await page.getByText('monthly limit used').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/suggest-settings.png' });
+  expect(asked).toBe(before);
+});
 
 test('adding the same photo again makes no copy', async ({ page }) => {
   await signIn(page);

@@ -3,7 +3,8 @@ import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 
 // Backs up the dev area through the app, restores it into a separate empty area, and compares everything.
-const DEV = process.env.VITE_API_URL!;
+const BUILT_FOR = process.env.VITE_API_URL!;
+const DEV = process.env.WORN_DEV_URL!;
 const EMPTY = process.env.WORN_RESTORE_URL!;
 type Saved = { items: { id: string; name: string | null; photos: { id: string }[] }[]; outfits: { id: string }[]; trips: { id: string }[] };
 
@@ -46,7 +47,7 @@ async function helper(request: APIRequestContext, base: string) {
 
 async function open(page: Page, base: string) {
   // The same app, pointed at the other area.
-  if (base !== DEV) await page.route(`${DEV}/**`, (r) => r.continue({ url: r.request().url().replace(DEV, base) }));
+  if (base !== BUILT_FOR) await page.route(`${BUILT_FOR}/**`, (r) => r.continue({ url: r.request().url().replace(BUILT_FOR, base) }));
   await page.goto('');
   await page.getByLabel('Email').fill(process.env.WORN_EMAIL!);
   await page.getByLabel('Password').fill(process.env.WORN_PASSWORD!);

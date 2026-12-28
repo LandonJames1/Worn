@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/unknown'],
   ];
   for (const [path, body] of calls) {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -320,6 +320,51 @@ test('outfits and trips follow items as they are grouped, undone, and deleted', 
   await ok('/trips/delete', { id: trip });
   expect(await itemOf(photos[2])).toBeDefined();
 }, 40_000);
+
+test('Claude suggests without changing the item, is asked once, and stops clearly on problems', async () => {
+  const ai = async () => (await (await call('/items')).json() as { ai: { ready: boolean; spent: number; limit: number } }).ai;
+  const picture = (say = '') => Buffer.concat([jpeg, Buffer.from(`fake:${say}`)]).toString('base64');
+  const ask = (photoId: string, image = picture()) => call('/suggestions', { photoId, image });
+  type Suggested = { type: string | null; color: string | null; pattern: string | null; suggestion: unknown };
+  const now = async (photo: string) => (await itemOf(photo)) as unknown as Suggested;
+  const blank = { type: null, color: null, pattern: null };
+  const shirt = { type: 'Shirt', color: 'Navy', pattern: 'Striped' };
+  const before = await ai();
+  expect(before).toMatchObject({ ready: true, limit: 5 });
+
+  const a = await upload();
+  expect((await now(a)).suggestion).toBeNull();
+  const twice = await Promise.all([ask(a), ask(a)]);
+  expect(twice.map((r) => r.status)).toEqual([200, 200]);
+  expect(await now(a)).toMatchObject({ ...blank, suggestion: shirt });
+  expect(await (await ask(a)).json()).toEqual({ suggestion: shirt });
+  // 600 tokens in and 30 out, paid for once.
+  expect((await ai()).spent - before.spent).toBeCloseTo(0.000075, 9);
+
+  // Accepting fills blanks only.
+  const item = (await itemOf(a)).id;
+  await call('/items/details', { itemIds: [item], set: { color: 'Black' } });
+  await call('/items/details', { itemIds: [item], set: shirt, onlyBlank: true });
+  expect(await now(a)).toMatchObject({ ...shirt, color: 'Black' });
+  expect((await ask(a)).status).toBe(404);
+
+  const b = await upload();
+  for (const [say, words] of [['credit', 'out of credit'], ['key', 'did not accept the key']]) {
+    const res = await ask(b, picture(say));
+    expect(res.status).toBe(503);
+    expect((await res.json() as { error: string }).error).toContain(words);
+    expect((await now(b)).suggestion).toBeNull();
+  }
+  // Unclear, unknown, refused, and unreadable answers all stay blank, and are not paid for again.
+  for (const say of ['unsure', 'broken', 'refusal', 'image']) {
+    const photo = await upload();
+    expect(await (await ask(photo, picture(say))).json(), say).toEqual({ suggestion: blank });
+    expect(await now(photo)).toMatchObject({ ...blank, suggestion: blank });
+  }
+  for (const image of ['', 'aGVsbG8=', `/9j/${'A'.repeat(800_000)}`]) expect((await ask(b, image)).status).toBe(400);
+  // Deleting a photo with a suggestion still works.
+  expect((await call('/delete', { photoIds: [a] })).status).toBe(200);
+}, 60_000);
 
 test('signing out ends the session', async () => {
   const { token: t } = await (await call('/sign-in', { email, password }, '')).json() as { token: string };

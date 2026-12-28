@@ -7,6 +7,7 @@ import { Icon, message, plural } from './ui';
 
 declare const __VERSION__: string;
 const mb = (n: number) => (n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
+const dollars = (n: number) => (n > 0 && n < 0.01 ? 'Less than $0.01' : `$${n.toFixed(2)}`);
 const LAST_KEY = `worn-last-backup:${import.meta.env.BASE_URL}`;
 
 // On a phone this opens the share sheet, where "Save to Files" is. On a computer it downloads.
@@ -92,6 +93,14 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
         </div>
         <h2>Photo storage</h2>
         <p>{mb(closet.storage.used)} of {mb(closet.storage.limit)} used</p>
+        {closet.ai && (
+          <>
+            <h2>Claude</h2>
+            <p>{closet.ai.ready
+              ? `Suggests a type, color, and pattern for new photos. ${dollars(closet.ai.spent)} of the $${closet.ai.limit} monthly limit used.`
+              : 'Not set up yet.'}</p>
+          </>
+        )}
         <h2>App</h2>
         <p>Version: {__VERSION__}</p>
         <div className="row spaced"><button disabled={!!job?.running} onClick={async () => { try { await signOut(); } catch (e) { say({ text: message(e) }); } }}>Sign out</button></div>

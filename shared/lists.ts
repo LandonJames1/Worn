@@ -20,4 +20,7 @@ export const FIELDS = ['name', 'type', 'color', 'pattern', 'brand', 'size', 'mat
 export type Field = (typeof FIELDS)[number];
 export type Details = Record<Field, string | null>;
 export const CHOICES: Partial<Record<Field, readonly string[]>> = { type: TYPES, color: Object.keys(COLORS), pattern: PATTERNS };
+// What Claude may suggest from a photo. Never material: that comes only from a label or the owner.
+export const SUGGESTED = ['type', 'color', 'pattern'] as const;
+export type Suggestion = Record<(typeof SUGGESTED)[number], string | null>;
 export const TEXT_LIMIT = 80;

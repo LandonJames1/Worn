@@ -14,6 +14,8 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - The owner then said to continue with the rest of the build, so Steps 7 and 8 were built together.
 - Step 6 (real use): the real app is set up and empty. Waiting for the owner to create their account and add about 20 items.
 - Step 7 (outfits) and Step 8 (trips): built 2026-12-28, waiting for the owner to test and approve.
+- Claude, Step A (suggested details): built in Worn Test 2026-12-28, waiting for the owner to add a key, test, and approve. Not in the real app yet.
+- Claude, Step B (outfit help): the owner likes the idea. Not started. First ask what they want help with most.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -29,9 +31,13 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Bulk adding: I take photos in the iPhone Camera app, then select many at once in the app.
 - Uploading asks me for nothing except the photos.
 - Some items have one photo and some have several, such as front and back. Each item has one main photo, and I can change which one it is.
-- No AI for now. I fill in details in a review grid, where I can edit several items at once. Consider the Claude API after Step 6. It is paid, so ask first.
+- I fill in details in a review grid, where I can edit several items at once.
+- Claude suggests type, color, and pattern for new photos. Suggestions are stored apart from the item and only count once I accept them. Accepting fills blanks and never replaces what I entered.
+- Clothing photos may be sent to Anthropic for this.
+- Claude may cost up to $5 a month, and as little as possible. Use the cheapest model that does the job: Claude Haiku 5.5 for details.
+- Long-term goal: the app should help me dress better, not just track my closet.
 - Brand and size are optional. I may add them later.
-- A label photo is optional and can be added any time. Without AI, I type in any label details myself.
+- A label photo is optional and can be added any time. I type in any label details myself.
 - Only one photo and a type are required. Everything else can be blank.
 - New uploads have no type yet, so they wait in "Needs review" until I set one.
 - I can permanently delete a photo, an item, or several items at once. The app always asks first. Deleting an item's last photo deletes the item.
@@ -74,12 +80,12 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 
 - Never invent details. If something is unknown, leave it blank.
 - Never guess material from a garment photo. It comes only from a label, a product page, or me.
-- If AI is added later, mark its suggestions as suggestions until I approve them. Never overwrite something I entered.
+- Mark AI suggestions as suggestions until I approve them. Never overwrite something I entered.
 - Archive items by default. Permanent deletion needs a confirmation.
 
 ## Cost and safety
 
-- Stay at $0. Never upgrade a plan, add a card, or turn on a paid feature without asking me.
+- Stay at $0, except for Claude, up to $5 a month. Never upgrade a plan, add a card, or turn on a paid feature without asking me.
 - Use only well-known, actively maintained packages. Ask before adding any that are not in the approved list below, and tell me why each is needed.
 - Assume the code is public. No passwords, keys, or personal data in the code or git history. Commit with GitHub's private noreply email address, never a real one.
 - Never ask me to paste a secret into chat. Tell me which command to run.
@@ -91,6 +97,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Hono: organize the API
 - pg: talk to the database
 - AWS S3 client and presigner: create photo links for Neon storage
+- Anthropic's SDK (`@anthropic-ai/sdk`): talk to Claude
 - Neon's command line and config tools: deploy
 - Vitest, Playwright: testing
 
@@ -106,8 +113,9 @@ GitHub's command line tool (`gh`) is also approved for setup.
 
 - `real` (Neon branch `main`, site `/Worn/`): the real closet. Make a Neon backup branch before changing its tables.
 - `test` (Neon branch `test`, site `/Worn/test/`, app name Worn Test): the owner's iPhone testing.
-- `dev` (Neon branch `dev`): automated tests only.
-- `restore` (Neon branch `restore-check`): empty, with its own separate photo storage. The backup test restores into it and compares every detail and file.
+- `dev` (Neon branch `dev`): automated tests only. The server tests use it.
+- `restore` (Neon branch `restore-check`): automated tests only, with its own separate photo storage. The phone tests use it, so they can run alongside the server tests. The backup test then restores into it from `dev` and compares every detail and file.
+- Neither ever has a Claude key. They use made-up answers from `api/fake-claude.ts`, so tests cost nothing.
 
 ### Commands
 
@@ -115,12 +123,15 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - `node scripts/deploy-api.mjs <area>`: database tables, API, photo storage settings
 - `node scripts/publish-site.mjs <area>`: build and publish the site to the `gh-pages` branch
 - `node scripts/create-account.mjs <area>`: the owner runs this to set their email and password
+- `node scripts/set-claude-key.mjs <area>`: the owner runs this to save their Claude key in Neon
 
 ### Data tables
 
 - Items: name, type, color, pattern, brand, size, material, main photo, archived or not
 - Photos: which item it belongs to, garment or label, color and shape files with sizes, which photo it replaced
 - Groupings: what each "Same item" changed, so it can be undone
+- Suggestions: what Claude suggested for a photo, kept apart from the item
+- AI usage: tokens and cost of each request to Claude
 - Outfits: name, and the items in each
 - Trips: dates, destination, and chosen outfits and items
 - Packing list: worked out from the trip's outfits and items. Only the checked items are stored
@@ -154,7 +165,11 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Outfits and trips keep pointing at an item after it is grouped into another, and show the item it became part of. This is why undo works for them too.
 - Outfit names and trip dates are optional. Deleting an outfit or trip never deletes clothes.
 - Deleting an item removes it from outfits and trips. Restoring that item from a backup does not put it back into outfits that still exist.
-- Neon branches `test-backup-step2`, `test-backup-step4`, and `test-backup-step5` are copies of `test` from before tables changed.
+- Neon branches `test-backup-step2`, `test-backup-step4`, `test-backup-step5`, and `test-backup-stepA` are copies of `test` from before tables changed.
+- The Claude key is a write-only secret on the Neon Function. Other deploys leave it as it is. It is never in the app, GitHub, or a file.
+- Claude is asked once per new item, about its main photo, after uploading. The phone sends a temporary 560 pixel JPEG on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. Estimated cost is about a hundredth of a cent per item, not yet measured.
+- The server stops asking once $5 is recorded in a calendar month (UTC). Each area counts separately, so the spending limit in the Claude Console is the real cap.
+- Suggestions are not included in backups.
 - The bottom bar is replaced by the action buttons while items are picked.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
 - Resize photos on the phone and convert them to JPEG before uploading. Upload a few at a time, show progress, and allow retrying failures without redoing the rest.

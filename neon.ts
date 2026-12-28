@@ -22,6 +22,9 @@ export default defineConfig({
           required: true,
           type: 'config',
         },
+        // Set only by scripts/set-claude-key.mjs. Every other deploy leaves the saved key as it is.
+        ANTHROPIC_API_KEY: { value: process.env.WORN_CLAUDE_KEY, required: false, onUndefined: 'skip' },
+        ...(isDev && { CLAUDE_FAKE: { value: 'yes', required: true, type: 'config' as const } }),
       },
     },
   },

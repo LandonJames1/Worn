@@ -6,7 +6,8 @@ import type { PoolClient } from 'pg';
 import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { CHOICES, FIELDS, TEXT_LIMIT } from '../shared/lists';
-import type { Field } from '../shared/lists';
+import type { Field, Suggestion } from '../shared/lists';
+import { MONTHLY_LIMIT_DOLLARS, claudeReady, explain, suggestDetails } from './claude';
 import type { Outfit, Plans, Trip } from '../shared/plans';
 import type { Backup, BackupItem, BackupPhoto } from '../shared/backup';
 
@@ -16,6 +17,7 @@ const VIEW_LINK_SECONDS = 15 * 60;
 const SESSION_DAYS = 90;
 const MAX_FULL_BYTES = 8 * 1024 * 1024;
 const MAX_THUMB_BYTES = 512 * 1024;
+const MAX_ASK_CHARS = 700_000;
 const STORAGE_LIMIT_BYTES = 5 * 1024 ** 3;
 
 const origins = (process.env.APP_ORIGINS ?? '').split(',').filter(Boolean);
@@ -59,7 +61,7 @@ async function transaction<T>(work: (db: PoolClient) => Promise<T>): Promise<T> 
 
 type Env = { Variables: { tokenHash: string } };
 const app = new Hono<Env>();
-const fail = (c: Context, status: 400 | 401 | 403 | 404 | 409 | 429 | 502, error: string) => c.json({ error }, status);
+const fail = (c: Context, status: 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503, error: string) => c.json({ error }, status);
 
 async function readBody(c: Context): Promise<Record<string, unknown>> {
   const body: unknown = await c.req.json().catch(() => null);
@@ -206,10 +208,19 @@ async function plans(): Promise<Plans> {
   };
 }
 
+async function spentThisMonth(): Promise<number> {
+  const { rows: [r] } = await pool.query(`select coalesce(sum(dollars), 0) as spent from ai_usage where at >= date_trunc('month', now())`);
+  return r.spent;
+}
+
 app.get('/items', async (c) => {
   const { rows } = await pool.query(
     `select i.id, i.name, i.type, i.color, i.pattern, i.brand, i.size, i.material, i.main_photo_id as "mainPhotoId",
             i.archived_at is not null as archived,
+            (select json_build_object('type', s.type, 'color', s.color, 'pattern', s.pattern)
+               from suggestions s join photos sp on sp.id = s.photo_id
+              where sp.item_id = i.id and s.answered_at is not null
+              order by sp.id = i.main_photo_id desc, sp.created_at, sp.id limit 1) as suggestion,
             json_agg(json_build_object('id', p.id, 'width', p.width, 'height', p.height, 'thumb', p.thumb_key, 'mask', p.thumb_mask_key,
                        'kind', p.kind, 'replaces', p.replaces_photo_id) order by p.created_at, p.id) as photos
        from items i join photos p on p.item_id = i.id and p.uploaded_at is not null
@@ -232,7 +243,8 @@ app.get('/items', async (c) => {
     chains.sort((a, b) => place(a) - place(b));
     item.photos = await Promise.all(chains.map(async ([p, ...earlier]) => ({ ...(await view(p)), earlier: await Promise.all(earlier.map(view)) })));
   }
-  return c.json({ items: rows, ...(await plans()), storage: { used: u.used, limit: STORAGE_LIMIT_BYTES } });
+  return c.json({ items: rows, ...(await plans()), storage: { used: u.used, limit: STORAGE_LIMIT_BYTES },
+    ai: { ready: claudeReady, spent: await spentThisMonth(), limit: MONTHLY_LIMIT_DOLLARS } });
 });
 
 app.get('/photos/:id/url', async (c) => {
@@ -354,12 +366,55 @@ app.post('/items/details', async (c) => {
     set.push([field, value]);
   }
   if (!set.length) return fail(c, 400, 'Nothing to change');
+  // Accepting a suggestion only fills blanks. If a detail was entered in the meantime, that one stays.
+  const onlyBlank = body.onlyBlank === true;
   if (ids.length > 1 && set.some(([f]) => f === 'name')) return fail(c, 400, 'Name one item at a time');
   // Field names come from the fixed list above, never from the request.
   const { rowCount } = await pool.query(
-    `update items set ${set.map(([f], i) => `${f} = $${i + 2}`).join(', ')}, updated_at = now()
+    `update items set ${set.map(([f], i) => (onlyBlank ? `${f} = coalesce(${f}, $${i + 2})` : `${f} = $${i + 2}`)).join(', ')}, updated_at = now()
       where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [ids, ...set.map(([, v]) => v)]);
   return c.json({ changed: rowCount });
+});
+
+// Asks Claude about one photo, once. The answer is stored as a suggestion and never changes the item.
+app.post('/suggestions', async (c) => {
+  const { photoId, image } = await readBody(c);
+  // The app sends a small JPEG, which always starts with these characters.
+  if (!isUuid(photoId) || typeof image !== 'string' || image.length > MAX_ASK_CHARS || !/^\/9j\/[\w+/]*=*$/.test(image)) return fail(c, 400, 'Bad photo');
+  if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
+  const { rows: [photo] } = await pool.query(
+    `select p.id from photos p join items i on i.id = p.item_id
+      where p.id = $1 and p.kind = 'garment' and i.type is null and i.archived_at is null`, [photoId]);
+  if (!photo) return fail(c, 404, 'That photo does not need suggestions');
+  if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Suggestions are paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
+  // Claims the photo first, so two phones asking at once pay only once. A claim that never got an answer expires.
+  const { rowCount: claimed } = await pool.query(
+    `insert into suggestions (photo_id) values ($1)
+     on conflict (photo_id) do update set asked_at = now()
+       where suggestions.answered_at is null and suggestions.asked_at < now() - interval '2 minutes'`, [photoId]);
+  if (!claimed) {
+    const { rows: [s] } = await pool.query('select type, color, pattern from suggestions where photo_id = $1 and answered_at is not null', [photoId]);
+    return c.json({ suggestion: s ?? null });
+  }
+  const answer = (s: Suggestion) => pool.query(
+    'update suggestions set type = $2, color = $3, pattern = $4, answered_at = now() where photo_id = $1', [photoId, s.type, s.color, s.pattern]);
+  try {
+    const { suggestion, usage } = await suggestDetails(image);
+    await pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
+      ['details', usage.model, usage.input, usage.output, usage.dollars]);
+    await answer(suggestion);
+    return c.json({ suggestion });
+  } catch (e) {
+    const { error, blank } = explain(e);
+    if (blank) {
+      const nothing = { type: null, color: null, pattern: null };
+      await answer(nothing);
+      return c.json({ suggestion: nothing });
+    }
+    console.warn('Claude request failed:', e instanceof Error ? e.message : e);
+    await pool.query('delete from suggestions where photo_id = $1 and answered_at is null', [photoId]);
+    return fail(c, 503, error);
+  }
 });
 
 app.post('/photos/:id/main', async (c) => {

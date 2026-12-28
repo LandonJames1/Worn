@@ -2,35 +2,9 @@
 // Your password goes only to Neon. It is not shown, saved, or written to any file.
 import { createInterface } from 'node:readline/promises';
 import pg from 'pg';
-import { SITE, authUrl, databaseUrl, neon, target } from './lib.mjs';
+import { SITE, askHidden, authUrl, databaseUrl, neon, target } from './lib.mjs';
 
 const t = target();
-
-function askHidden(question) {
-  return new Promise((resolve) => {
-    process.stdout.write(question);
-    const input = process.stdin;
-    let value = '';
-    input.setRawMode(true);
-    input.setEncoding('utf8');
-    input.resume();
-    const onData = (chunk) => {
-      for (const ch of chunk) {
-        if (ch === '\u0003') { input.setRawMode(false); console.log(); process.exit(1); }
-        if (ch === '\r' || ch === '\n') {
-          input.off('data', onData);
-          input.setRawMode(false);
-          input.pause();
-          console.log();
-          return resolve(value);
-        }
-        if (ch === '\u007f') value = value.slice(0, -1);
-        else if (ch >= ' ') value += ch;
-      }
-    };
-    input.on('data', onData);
-  });
-}
 
 const db = new pg.Client({ connectionString: databaseUrl(t) });
 await db.connect();

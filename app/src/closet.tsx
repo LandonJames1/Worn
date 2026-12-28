@@ -9,13 +9,15 @@ import type { Closet, Item } from './api';
 import { DetailsSheet, LABEL } from './details';
 import { CAN_MISS, EVERYTHING, FACETS, filtersOn, flip, groupOf, matches, missingCount, narrowed, options } from './filter';
 import type { View } from './filter';
+import { inWords, suggestedFor, waitingForReview } from './suggest';
+import type { Helper } from './suggest';
 import type { Target } from './upload';
 import { Icon, Sheet, Swatch, Tile, message, plural } from './ui';
 
 export type Toast = { text: string; undo?: () => Promise<unknown> };
 export type Shared = {
   closet: Closet; update: (f: (c: Closet) => Closet) => void; reload: () => Promise<void>; say: (t: Toast) => void; offline: boolean;
-  panel: ReactNode; adding: boolean; add: (to?: Target) => void; view: View; setView: (v: View) => void;
+  panel: ReactNode; helper: Helper; adding: boolean; add: (to?: Target) => void; view: View; setView: (v: View) => void;
 };
 
 // Said before deleting items, so an outfit or trip never loses something by surprise.
@@ -40,6 +42,24 @@ function usePicking({ closet, reload, say }: Shared, visible: Item[], place: 'cl
     setBusy(false);
   };
   const n = items.length;
+  const offered = place === 'review' ? items.filter((i) => Object.keys(suggestedFor(i)).length) : [];
+  const accept = async () => {
+    // Items with the same suggestions are saved together.
+    const groups = new Map<string, string[]>();
+    for (const i of offered) {
+      const key = JSON.stringify(suggestedFor(i));
+      groups.set(key, [...(groups.get(key) ?? []), i.id]);
+    }
+    const each = (work: (itemIds: string[], set: object) => Promise<unknown>) => Promise.all([...groups].map(([key, ids]) => work(ids, JSON.parse(key))));
+    try {
+      await each((itemIds, set) => api('/items/details', { itemIds, set, onlyBlank: true }));
+      setPicked([]);
+      say({
+        text: `Accepted for ${plural(offered.length, 'item')}`,
+        undo: () => each((itemIds, set) => api('/items/details', { itemIds, set: Object.fromEntries(Object.keys(set).map((f) => [f, null])) })),
+      });
+    } finally { await reload(); }
+  };
   // Takes the place of the bottom bar while something is picked.
   const bar = n > 0 && (
     <div className="actions" role="toolbar" aria-label="Actions for selected items">
@@ -67,7 +87,8 @@ function usePicking({ closet, reload, say }: Shared, visible: Item[], place: 'cl
         await reload();
         say({ text: `${n} items are now one`, undo: () => api(`/groupings/${undoId}/undo`, {}) });
       })}>Same item</button>}
-      {place !== 'archive' && <button className="main" disabled={busy} onClick={() => setEditing(true)}>Details ({n})</button>}
+      {place !== 'archive' && <button className={offered.length ? '' : 'main'} disabled={busy} onClick={() => setEditing(true)}>Details ({n})</button>}
+      {offered.length > 0 && <button className="main" disabled={busy} onClick={() => act(accept)}>Accept ({offered.length})</button>}
     </div>
   );
   const sheet = editing && n > 0 && (
@@ -101,7 +122,7 @@ function PickGrid({ items, pick, offline }: { items: Item[]; pick: Pick; offline
       <div className="grid cols3">
         {items.map((item) => (
           <div className="cell" key={item.id}>
-            <Tile item={item} picking={!offline} picked={pick.picked.includes(item.id)} caption={false}
+            <Tile item={item} picking={!offline} picked={pick.picked.includes(item.id)} caption={false} note={inWords(suggestedFor(item))}
               onClick={() => (offline ? void (location.hash = `#/item/${item.id}`) : pick.toggle(item.id))} />
             {!offline && <a className="open" href={`#/item/${item.id}`} aria-label="Look closer"><Icon name="expand" /></a>}
           </div>
@@ -114,8 +135,9 @@ function PickGrid({ items, pick, offline }: { items: Item[]; pick: Pick; offline
 }
 
 export function ReviewPage(props: Shared) {
-  const { offline } = props;
-  const items = props.closet.items.filter((i) => !i.type && !i.archived);
+  const { offline, helper } = props;
+  const items = waitingForReview(props.closet);
+  const suggested = items.some((i) => Object.keys(suggestedFor(i)).length);
   const pick = usePicking(props, items, 'review');
   return (
     <>
@@ -123,7 +145,9 @@ export function ReviewPage(props: Shared) {
       {props.panel}
       {items.length ? (
         <>
-          <p className="hint pad">First, tap photos of the same piece and choose Same item. Then tap items that match and choose Details to set their type.</p>
+          <p className="hint pad">First, tap photos of the same piece and choose Same item. Then tap items that match and choose Details to set their type.{suggested && ' If what Claude suggests under a photo is right, tap the photo and choose Accept.'}</p>
+          {helper.left > 0 && <p className="hint pad" role="status">Claude is looking at {plural(helper.left, 'item')}…</p>}
+          {helper.problem && !offline && <p className="pad notice" role="status">No suggestions right now. {helper.problem} <button className="word" onClick={helper.retry}>Try again</button></p>}
           <PickGrid items={items} pick={pick} offline={offline} />
         </>
       ) : !props.adding && <div className="empty"><p>Everything has a type.</p><a className="main" href="#/">Go to closet</a></div>}
@@ -235,7 +259,7 @@ export function ClosetPage(props: Shared) {
   const { closet, offline, view, setView } = props;
   const [selecting, setSelecting] = useState(false);
   const typed = inCloset(closet);
-  const waiting = closet.items.filter((i) => !i.type && !i.archived).length;
+  const waiting = waitingForReview(closet).length;
   const pick = usePicking(props, typed.filter((i) => matches(i, view)), 'closet');
   const picking = selecting && !offline && typed.length > 0;
   return (
