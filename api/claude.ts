@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { CHOICES, FROM_GARMENT, FROM_LABEL, SUGGESTED, TEXT_LIMIT, suits } from '../shared/lists';
+import { CHOICES, FROM_GARMENT, FROM_LABEL, SUGGESTED, TEXT_LIMIT, allowed, joinColors, suits } from '../shared/lists';
 import type { Suggestion } from '../shared/lists';
 import { fakeClaude } from './fake-claude';
 
@@ -20,7 +20,7 @@ const GARMENT = `You label photos for a personal wardrobe app. Describe the one 
 The plain background is not part of it. If someone is wearing it, ignore them and their other clothes.
 fit is the cut of the piece, judged from its shape. Boxy is wide, straight, and short. Baggy is oversized all over. Tight, Regular, and Boxy are only for tops and layers. Skinny, Straight, Wide leg, and Flared are only for jeans, pants, and shorts.
 sleeves is only for tops.
-color is the main color of the fabric. Use Multicolor only when no single color stands out.
+color lists every main color of the piece, the largest area first, up to 4. Include a color if someone describing the piece would mention it, such as white stripes, contrast sleeves, or the colors of a large graphic. Leave out small logos, tags, buttons, zippers, stitching, and shadows. A plain piece has one color. Use Multicolor alone only when there are more than 4.
 pattern is Graphic for a printed picture, large logo, or words, and Solid for plain fabric, even with a small logo.
 brand only counts if its name is readable or its logo is unmistakable in the photo. Never work it out from the style.
 material is your best judgment of the main fabric. Look closely at the weave or knit, texture, sheen, thickness, drape, wrinkles, seams, zippers, and trim, and consider what this kind of piece is usually made of. Name the fabric simply, such as Cotton jersey, Linen, Wool, Fleece, Nylon, Leather, or Denim. Add "water resistant" when the piece looks made for rain, for example a smooth coated or tightly woven shell, sealed or covered zippers, taped seams, or a storm flap: Nylon, water resistant. Never give percentages.
@@ -36,13 +36,13 @@ const schema = (properties: Record<string, object>) => ({ type: 'object', proper
 const ASK = {
   garment: {
     system: GARMENT, fields: FROM_GARMENT,
-    schema: schema(Object.fromEntries(FROM_GARMENT.map((f) => [f, CHOICES[f] ? oneOf(CHOICES[f]) : word]))),
+    schema: schema(Object.fromEntries(FROM_GARMENT.map((f) => [f, f === 'color' ? { type: 'array', items: oneOf(CHOICES.color!) } : CHOICES[f] ? oneOf(CHOICES[f]) : word]))),
   },
   label: { system: LABEL, fields: FROM_LABEL, schema: schema(Object.fromEntries(FROM_LABEL.map((f) => [f, word]))) },
 };
 export type PhotoKind = keyof typeof ASK;
-// Raise one of these after improving its question. Items that could benefit are then asked once more.
-export const VERSION: Record<PhotoKind, number> = { garment: 2, label: 1 };
+// Raise one of these after improving its question. Every item is then asked about once more.
+export const VERSION: Record<PhotoKind, number> = { garment: 3, label: 1 };
 export const NOTHING = Object.fromEntries(SUGGESTED.map((f) => [f, null])) as Suggestion;
 
 export type Usage = { model: string; input: number; output: number; dollars: number };
@@ -69,14 +69,17 @@ export async function suggestDetails(jpegBase64: string, kind: PhotoKind): Promi
   const suggestion = { ...NOTHING };
   // The type comes first, because it decides which fits and sleeves make sense.
   for (const f of ask.fields) {
-    const raw = answer[f];
+    let raw = answer[f];
+    if (f === 'color' && Array.isArray(raw)) {
+      const colors = [...new Set(raw)].filter((c) => CHOICES.color!.includes(c)).slice(0, 4);
+      raw = joinColors(colors.length > 1 ? colors.filter((c) => c !== 'Multicolor') : colors);
+    }
     const value = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
-    const choices = CHOICES[f];
-    const good = choices ? choices.includes(value) : value.length <= TEXT_LIMIT && !/^(unsure|unknown|none|n\/a)?\.?$/i.test(value);
+    const good = !/^(unsure|unknown|none|n\/a)?\.?$/i.test(value) && allowed(f, value);
     // Exact percentages can only come from a label.
     if (kind === 'garment' && f === 'material' && /\d/.test(value)) continue;
     // The app already says "Black jacket" by itself, so a name has to add something.
-    const known = [suggestion.color, suggestion.pattern, suggestion.type].join(' ').toLowerCase().split(' ');
+    const known = [suggestion.color, suggestion.pattern, suggestion.type].join(' ').toLowerCase().split(/[\s,]+/);
     if (f === 'name' && value.toLowerCase().split(' ').every((w) => known.includes(w))) continue;
     if (good && suits(f, value, suggestion.type)) suggestion[f] = value;
   }

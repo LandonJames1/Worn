@@ -80,6 +80,7 @@ test('add 10 photos, group with undo, set details for several, and reopen', asyn
   await uploaded(page, 10);
   await expect(page.getByRole('heading', { name: 'Review' })).toBeVisible();
   await expect(tiles(page)).toHaveCount(10);
+  await expect(page.locator('.note')).toHaveCount(10);
 
   await tiles(page).nth(0).click();
   await tiles(page).nth(1).click();
@@ -189,7 +190,7 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
 
   broken = false;
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText('Navy boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(5);
+  await expect(page.getByText('Navy and white boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(5);
   await expect(page.getByText('out of credit')).toHaveCount(0);
   await expect(page.getByText('Claude is looking')).toHaveCount(0);
   await page.screenshot({ path: 'test-results/suggest-review.png' });
@@ -216,7 +217,7 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   await page.screenshot({ path: 'test-results/suggest-picked.png' });
   await page.getByRole('button', { name: 'Accept (2)' }).click();
   await expect(tiles(page)).toHaveCount(3);
-  expect((await saved()).sort()).toEqual([',,,', ',,,', ',,,', 'Shirt,Boxy,Navy,Striped', 'Shirt,Boxy,Navy,Striped']);
+  expect((await saved()).sort()).toEqual([',,,', ',,,', ',,,', 'Shirt,Boxy,Navy, White,Striped', 'Shirt,Boxy,Navy, White,Striped']);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(tiles(page)).toHaveCount(5);
   expect(await saved()).toEqual(Array(5).fill(',,,'));
@@ -247,8 +248,33 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   await sheet.getByRole('button', { name: 'Long sleeve' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'test-results/suggest-fit.png' });
   await sheet.getByRole('button', { name: 'Save' }).click();
+  // It was just reviewed, so it does not come back with what was not used.
   await expect(tiles(page)).toHaveCount(3);
+  await expect(page.getByRole('heading', { name: 'Suggestions' })).toHaveCount(0);
   expect(await saved()).toContain('T-shirt,Baggy,,');
+
+  // Search finds items that are still waiting for review, by what Claude suggested.
+  await tab(page, /Closet/).click();
+  await page.getByLabel('Search your closet').fill('rain');
+  await expect(page.getByRole('heading', { name: 'To review' })).toBeVisible();
+  await expect(page.getByText('5 of 5 items')).toBeVisible();
+  await page.screenshot({ path: 'test-results/search-review.png' });
+  await page.getByLabel('Search your closet').fill('');
+
+  // Several colors at once. If they are all among the suggested ones, the rest are still offered on its page.
+  await page.getByRole('button', { name: /^T-shirt/ }).click();
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await sheet.getByRole('button', { name: 'White', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Red', exact: true }).click();
+  await page.screenshot({ path: 'test-results/colors.png' });
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('heading', { name: 'White and red T-shirt' })).toBeVisible();
+  await expect(page.locator('.offer.beside')).not.toContainText('Navy and white');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await sheet.getByRole('button', { name: 'Red', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.offer.beside')).toContainText('Navy and white');
+  expect(await saved()).toContain('T-shirt,Baggy,White,');
 
   // Find it by fit, then add a label to it. Claude reads the label at a larger size.
   await tab(page, /Closet/).click();
@@ -269,6 +295,15 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   expect(sent).toHaveLength(read + 1);
   expect(await page.evaluate(async (b64) => { const i = new Image(); i.src = `data:image/jpeg;base64,${b64}`; await i.decode(); return i.height; }, sent[read])).toBe(1400);
   await page.screenshot({ path: 'test-results/suggest-label.png' });
+  // News about an item already in the closet also waits in Review.
+  await page.evaluate(() => { (window as unknown as { back: string }).back = location.hash; location.hash = '#/review'; });
+  await expect(page.getByRole('heading', { name: 'Suggestions' })).toBeVisible();
+  await expect(tiles(page)).toHaveCount(4);
+  await expect(tiles(page).last()).toContainText('80% cotton');
+  await page.screenshot({ path: 'test-results/suggestions-section.png', fullPage: true });
+  await tiles(page).last().click();
+  await expect(page.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+  await page.evaluate(() => { location.hash = (window as unknown as { back: string }).back; });
   await page.getByRole('button', { name: 'Accept' }).click();
   // Pop-ups show at the top, and only briefly, even with Undo.
   const popup = page.locator('.toast', { hasText: 'Accepted' });
@@ -286,7 +321,7 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   const before = asked;
   await page.reload();
   await expect(tiles(page)).toHaveCount(3);
-  await expect(page.getByText('Navy boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(3);
+  await expect(page.getByText('Navy and white boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(3);
   await tab(page, 'Settings').click();
   await expect(page.getByText('of $5 used this month')).toBeVisible();
   await page.getByText('used this month').scrollIntoViewIfNeeded();
@@ -429,6 +464,7 @@ test('name an item and find it, with the bottom bar always in place and nothing 
     }
   };
   await expect(page.locator('.tile img')).toHaveCount(4);
+  await expect(page.locator('.note')).toHaveCount(4);
   await check();
 
   await tiles(page).first().click();

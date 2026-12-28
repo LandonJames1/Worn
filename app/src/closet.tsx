@@ -9,7 +9,7 @@ import type { Closet, Item } from './api';
 import { DetailsSheet, LABEL } from './details';
 import { CAN_MISS, EVERYTHING, FACETS, filtersOn, flip, groupOf, matches, missingCount, narrowed, options } from './filter';
 import type { View } from './filter';
-import { acceptSuggestions, inWords, suggestedFor, waitingForReview } from './suggest';
+import { acceptSuggestions, inWords, suggestedFor, waitingForReview, withSuggestions } from './suggest';
 import type { Helper } from './suggest';
 import type { Target } from './upload';
 import { Icon, Sheet, Swatch, Tile, message, plural } from './ui';
@@ -71,7 +71,11 @@ function usePicking({ closet, reload, say }: Shared, visible: Item[], place: 'cl
         await reload();
         say({ text: `Archived ${plural(n, 'item')}`, undo: () => archive(ids, false) });
       })}>Archive</button>}
-      {place !== 'archive' && <button disabled={n < 2 || busy} onClick={() => act(async () => {
+      {place === 'review' && items.every((i) => i.type) ? <button disabled={busy} onClick={() => act(async () => {
+        await Promise.all(items.map((i) => api('/suggestions/dismiss', { itemId: i.id })));
+        setPicked([]);
+        await reload();
+      })}>Dismiss</button> : place !== 'archive' && <button disabled={n < 2 || busy} onClick={() => act(async () => {
         const { undoId } = await api<{ undoId: string }>('/items/group', { itemIds: items.map((i) => i.id) });
         setPicked([]);
         await reload();
@@ -105,19 +109,23 @@ function usePicking({ closet, reload, say }: Shared, visible: Item[], place: 'cl
 
 type Pick = ReturnType<typeof usePicking>;
 // Tapping picks an item. The corner button opens it.
-function PickGrid({ items, pick, offline }: { items: Item[]; pick: Pick; offline: boolean }) {
+function PickGrid({ items, more = [], pick, offline }: { items: Item[]; more?: Item[]; pick: Pick; offline: boolean }) {
+  const grid = (list: Item[]) => (
+    <div className="grid cols3">
+      {list.map((item) => (
+        <div className="cell" key={item.id}>
+          <Tile item={item} picking={!offline} picked={pick.picked.includes(item.id)} caption={false} note={inWords(suggestedFor(item))} noteName={suggestedFor(item).name}
+            onClick={() => (offline ? void (location.hash = `#/item/${item.id}`) : pick.toggle(item.id))} />
+          {!offline && <a className="open" href={`#/item/${item.id}`} aria-label="Look closer"><Icon name="expand" /></a>}
+        </div>
+      ))}
+    </div>
+  );
   return (
     <>
       {!offline && pick.head()}
-      <div className="grid cols3">
-        {items.map((item) => (
-          <div className="cell" key={item.id}>
-            <Tile item={item} picking={!offline} picked={pick.picked.includes(item.id)} caption={false} note={inWords(suggestedFor(item))} noteName={suggestedFor(item).name}
-              onClick={() => (offline ? void (location.hash = `#/item/${item.id}`) : pick.toggle(item.id))} />
-            {!offline && <a className="open" href={`#/item/${item.id}`} aria-label="Look closer"><Icon name="expand" /></a>}
-          </div>
-        ))}
-      </div>
+      {items.length > 0 && grid(items)}
+      {more.length > 0 && <><h2 className="section"><span>Suggestions</span><small>{more.length}</small></h2>{grid(more)}</>}
       {!offline && pick.bar}
       {pick.sheet}
     </>
@@ -127,16 +135,18 @@ function PickGrid({ items, pick, offline }: { items: Item[]; pick: Pick; offline
 export function ReviewPage(props: Shared) {
   const { offline, helper } = props;
   const items = waitingForReview(props.closet);
-  const pick = usePicking(props, items, 'review');
+  // Items already in the closet that Claude can add something to, such as more colors.
+  const more = withSuggestions(props.closet);
+  const pick = usePicking(props, [...items, ...more], 'review');
   return (
     <>
       <h1><span>Review</span><small>{items.length}</small></h1>
       {props.panel}
-      {items.length ? (
+      {items.length + more.length ? (
         <>
           {helper.left > 0 && <p className="hint pad" role="status">Claude is looking at {plural(helper.left, 'photo')}…</p>}
           {helper.problem && !offline && <p className="pad notice" role="status">No suggestions right now. {helper.problem} <button className="word" onClick={helper.retry}>Try again</button></p>}
-          <PickGrid items={items} pick={pick} offline={offline} />
+          <PickGrid items={items} more={more} pick={pick} offline={offline} />
         </>
       ) : !props.adding && <div className="empty"><p>Everything has a type.</p><a className="main" href="#/">Go to closet</a></div>}
     </>
@@ -187,12 +197,14 @@ function FilterSheet({ items, view, setView, close }: { items: Item[]; view: Vie
 }
 
 // Search, filters, and the clothes themselves. Used by the closet, and for choosing items for outfits and trips.
-export function Browser({ items, view, setView, bar, extra, picked, onTap }: {
-  items: Item[]; view: View; setView: (v: View) => void; bar?: ReactNode; extra?: ReactNode; picked?: string[]; onTap: (id: string) => void;
+export function Browser({ items, waiting = [], view, setView, bar, extra, picked, onTap }: {
+  items: Item[]; waiting?: Item[]; view: View; setView: (v: View) => void; bar?: ReactNode; extra?: ReactNode; picked?: string[]; onTap: (id: string) => void;
 }) {
   const [filtering, setFiltering] = useState(false);
   const cols = usePinch();
   const shown = items.filter((i) => matches(i, view));
+  // A search also finds items that are still waiting for review.
+  const early = view.text.trim() ? waiting.filter((i) => matches(i, view)) : [];
   const names = Object.keys(GROUPS) as Group[];
   const on = filtersOn(view);
   const chip = (label: string, remove: () => void) => (
@@ -223,8 +235,8 @@ export function Browser({ items, view, setView, bar, extra, picked, onTap }: {
           {view.missing.map((f) => chip(missingLabel(f), () => setView({ ...view, missing: flip(view.missing, f) })))}
         </div>
       )}
-      <p className="found" aria-live="polite">{narrowed(view) && `${shown.length} of ${plural(items.length, 'item')}`}</p>
-      {!shown.length && <div className="empty"><p>Nothing in your closet matches.</p><button className="main" onClick={() => setView(EVERYTHING)}>Show everything</button></div>}
+      <p className="found" aria-live="polite">{narrowed(view) && `${shown.length + early.length} of ${plural(items.length + waiting.length, 'item')}`}</p>
+      {!shown.length && !early.length && <div className="empty"><p>Nothing in your closet matches.</p><button className="main" onClick={() => setView(EVERYTHING)}>Show everything</button></div>}
       {names.map((name) => ({ name, items: shown.filter((i) => groupOf(i) === name) })).filter((s) => s.items.length).map(({ name, items: list }, s) => (
         <section key={name}>
           <h2 className="section"><span>{name}</span><small>{list.length}</small></h2>
@@ -236,6 +248,14 @@ export function Browser({ items, view, setView, bar, extra, picked, onTap }: {
           </div>
         </section>
       ))}
+      {early.length > 0 && (
+        <section>
+          <h2 className="section"><span>To review</span><small>{early.length}</small></h2>
+          <div className={`grid cols${cols}`}>
+            {early.map((item) => <Tile key={item.id} item={item} caption={cols < 4} onClick={() => onTap(item.id)} />)}
+          </div>
+        </section>
+      )}
       {filtering && <FilterSheet items={items} view={view} setView={setView} close={() => setFiltering(false)} />}
     </>
   );
@@ -247,16 +267,18 @@ export function ClosetPage(props: Shared) {
   const { closet, offline, view, setView } = props;
   const [selecting, setSelecting] = useState(false);
   const typed = inCloset(closet);
-  const waiting = waitingForReview(closet).length;
+  const untyped = waitingForReview(closet);
+  const waiting = untyped.length;
+  const adding = withSuggestions(closet).length;
   const pick = usePicking(props, typed.filter((i) => matches(i, view)), 'closet');
   const picking = selecting && !offline && typed.length > 0;
   return (
     <>
       <h1><span>Closet</span><small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
       {props.panel}
-      {waiting > 0 && !picking && <a className="banner" href="#/review"><span><b>{plural(waiting, 'new item')}</b> to review</span><Icon name="right" /></a>}
+      {waiting + adding > 0 && !picking && <a className="banner" href="#/review"><span>{waiting ? <><b>{plural(waiting, 'new item')}</b> to review</> : <><b>{plural(adding, 'suggestion')}</b> to review</>}</span><Icon name="right" /></a>}
       {typed.length > 0 && (
-        <Browser items={typed} view={view} setView={setView} bar={picking && pick.head(() => setSelecting(false))} picked={picking ? pick.picked : undefined}
+        <Browser items={typed} waiting={picking ? [] : untyped} view={view} setView={setView} bar={picking && pick.head(() => setSelecting(false))} picked={picking ? pick.picked : undefined}
           extra={!offline && <button type="button" className="filter" onClick={() => setSelecting(true)}>Select</button>}
           onTap={(id) => (picking ? pick.toggle(id) : void (location.hash = `#/item/${id}`))} />
       )}

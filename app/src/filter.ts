@@ -1,4 +1,4 @@
-import { CHOICES, FIELDS, applies, groupOfType } from '../../shared/lists';
+import { CHOICES, FIELDS, applies, groupOfType, splitColors } from '../../shared/lists';
 import type { Field, Group } from '../../shared/lists';
 import type { Item } from './api';
 
@@ -14,16 +14,21 @@ export const groupOf = (item: Item) => groupOfType(item.type);
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').toLowerCase().replace(/\bt[ -]shirt/g, 'tshirt');
 const same = (a: string, b: string) => plain(a) === plain(b);
 const searchable = (item: Item) => {
-  const words = [groupOf(item), ...FIELDS.map((f) => item[f])].filter(Boolean).join(' ');
-  return `${plain(words)} ${words.toLowerCase()}`;
+  // What Claude suggested counts until something else is entered, so an item can be found before it is reviewed.
+  const words = [groupOf(item), ...FIELDS.map((f) => item[f] || item.suggestion?.[f])].filter(Boolean).join(' ');
+  // "Buc-ee's" is also found by "bucees", and "Old Navy" by "oldnavy".
+  const brand = plain(item.brand || item.suggestion?.brand || '').replace(/[^\p{L}\p{N}]/gu, '');
+  return `${plain(words)} ${words.toLowerCase()} ${brand}`;
 };
+
+const valuesOf = (item: Item, f: Facet) => (f === 'color' ? splitColors(item.color) : item[f] ? [item[f]] : []);
 
 // Choices within one filter widen the result. Different filters narrow it.
 export function matches(item: Item, v: View) {
   const text = searchable(item);
   return plain(v.text).split(/\s+/).every((w) => text.includes(w))
     && (!v.group || groupOf(item) === v.group)
-    && FACETS.every((f) => !v[f].length || v[f].some((x) => !!item[f] && same(x, item[f])))
+    && FACETS.every((f) => !v[f].length || v[f].some((x) => valuesOf(item, f).some((y) => same(x, y))))
     && (!v.missing.length || v.missing.some((f) => !item[f] && applies(f, item.type)));
 }
 
@@ -31,7 +36,7 @@ export function matches(item: Item, v: View) {
 export function options(items: Item[], v: View, facet: Facet) {
   const order = CHOICES[facet];
   const found: string[] = [];
-  for (const x of [...items.map((i) => i[facet]), ...v[facet]]) if (x && !found.some((y) => same(x, y))) found.push(x);
+  for (const x of [...items.flatMap((i) => valuesOf(i, facet)), ...v[facet]]) if (x && !found.some((y) => same(x, y))) found.push(x);
   found.sort((a, b) => (order ? order.indexOf(a) - order.indexOf(b) : a.localeCompare(b, undefined, { numeric: true })));
   return found.map((value) => ({ value, count: items.filter((i) => matches(i, { ...v, [facet]: [value] })).length }));
 }

@@ -329,7 +329,7 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
   const now = async (photo: string) => (await itemOf(photo)) as unknown as Suggested;
   const none = { name: null, brand: null, size: null, material: null };
   const blank = { type: null, fit: null, sleeves: null, color: null, pattern: null, ...none };
-  const seen = { type: 'Shirt', fit: 'Boxy', sleeves: 'Short sleeve', color: 'Navy', pattern: 'Striped', name: 'Navy Rain Shirt', material: 'Nylon, water resistant' };
+  const seen = { type: 'Shirt', fit: 'Boxy', sleeves: 'Short sleeve', color: 'Navy, White', pattern: 'Striped', name: 'Navy Rain Shirt', material: 'Nylon, water resistant' };
   const shirt = { ...none, ...seen };
   const before = await ai();
   expect(before).toMatchObject({ ready: true, limit: 5 });

@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { CHOICES, FIELDS, SUGGESTED, TEXT_LIMIT, TYPES, choicesFor, suits } from '../shared/lists';
+import { FIELDS, SUGGESTED, TEXT_LIMIT, TYPES, allowed, choicesFor, suits } from '../shared/lists';
 import type { Field, Suggestion } from '../shared/lists';
 import { MONTHLY_LIMIT_DOLLARS, NOTHING, VERSION, claudeReady, explain, suggestDetails } from './claude';
 import type { PhotoKind } from './claude';
@@ -217,7 +217,7 @@ async function spentThisMonth(): Promise<number> {
 // What Claude suggests for each item, and which photos it has not been asked about yet. A label wins over a guess from the garment.
 async function suggestions(itemId: string | null = null) {
   const { rows } = await pool.query(
-    `select i.id, i.main_photo_id as main, i.type is null or i.name is null or i.material is null as wanting,
+    `select i.id, i.main_photo_id as main, coalesce(max(s.asked_at) filter (where s.answered_at is not null) > i.updated_at, false) as news,
             json_agg(json_build_object('id', p.id, 'kind', p.kind, 'current', p.id not in ${REPLACED}, 'answer',
               case when s.answered_at is not null and s.kind = p.kind and s.version = case p.kind when 'label' then ${VERSION.label} else ${VERSION.garment} end then json_build_object(${SUGGESTED.map((f) => `'${f}', s.${f}`).join(', ')}) end)
               order by p.created_at, p.id) as photos
@@ -233,12 +233,12 @@ async function suggestions(itemId: string | null = null) {
     const suggestion = answers.length ? { ...NOTHING } : null;
     if (suggestion) for (const f of SUGGESTED) suggestion[f] = answers.find((a) => a[f])?.[f] ?? null;
     const toAsk = [
-      ...(i.wanting && !garment ? garments.filter((p) => p.id === i.main) : []),
+      ...(garment ? [] : garments.filter((p) => p.id === i.main)),
       ...labels.filter((p) => !p.answer),
     ].map((p) => p.id);
     // What Claude judged by eye. If that was accepted, a label may still correct it.
     const guess = { brand: garment?.answer?.brand ?? null, material: garment?.answer?.material ?? null };
-    return [i.id as string, { suggestion, guess, toAsk }];
+    return [i.id as string, { suggestion, guess, toAsk, news: i.news as boolean }];
   }));
 }
 
@@ -261,7 +261,7 @@ app.get('/items', async (c) => {
   });
   const suggested = await suggestions();
   for (const item of rows) {
-    Object.assign(item, suggested.get(item.id) ?? { suggestion: null, guess: null, toAsk: [] });
+    Object.assign(item, suggested.get(item.id) ?? { suggestion: null, guess: null, toAsk: [], news: false });
     const all: Row[] = item.photos;
     const replaced = new Set(all.map((p) => p.replaces));
     const chains = all.filter((p) => !replaced.has(p.id)).map((p) => versionsOf(p, all));
@@ -388,8 +388,7 @@ app.post('/items/details', async (c) => {
     const raw = sent[field];
     if (raw !== null && typeof raw !== 'string') return fail(c, 400, `Check the ${field}`);
     const value = raw?.trim() || null;
-    const choices = CHOICES[field];
-    if (value && (choices ? !choices.includes(value) : value.length > TEXT_LIMIT)) return fail(c, 400, `Check the ${field}`);
+    if (value && !allowed(field, value)) return fail(c, 400, `Check the ${field}`);
     set.push([field, value]);
   }
   if (!set.length) return fail(c, 400, 'Nothing to change');

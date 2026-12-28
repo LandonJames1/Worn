@@ -26,6 +26,24 @@ export type Field = (typeof FIELDS)[number];
 export type Details = Record<Field, string | null>;
 export const CHOICES: Partial<Record<Field, readonly string[]>> = { type: TYPES, fit: FITS, sleeves: SLEEVES, color: Object.keys(COLORS), pattern: PATTERNS };
 
+// An item can have several colors, the main one first. They are kept in one field, as "Navy, White".
+export const splitColors = (color: string | null | undefined) => (color ? color.split(', ') : []);
+export const joinColors = (colors: string[]) => colors.join(', ') || null;
+export const MOST_COLORS = 6;
+export function allowed(field: Field, value: string) {
+  const choices = CHOICES[field];
+  if (!choices) return value.length <= TEXT_LIMIT;
+  if (field !== 'color') return choices.includes(value);
+  const colors = splitColors(value);
+  return colors.length <= MOST_COLORS && new Set(colors).size === colors.length && colors.every((c) => choices.includes(c));
+}
+// "Navy", "Navy and white", "Navy, white, and red". More than three is simply multicolor.
+export function sayColors(color: string | null | undefined) {
+  const all = splitColors(color).map((c, i) => (i ? c.toLowerCase() : c));
+  if (all.length > 3) return 'Multicolor';
+  return all.length === 3 ? `${all[0]}, ${all[1]}, and ${all[2]}` : all.join(' and ');
+}
+
 export const groupOfType = (type: string | null | undefined) =>
   (Object.keys(GROUPS) as Group[]).find((g) => (GROUPS[g] as readonly string[]).includes(type ?? ''));
 // Fit and sleeves depend on the type. An empty list means the field does not apply, such as the fit of a bag.

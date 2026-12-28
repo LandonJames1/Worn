@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { choicesFor } from '../shared/lists';
+import { allowed, choicesFor, sayColors } from '../shared/lists';
 import type { Item } from '../app/src/api';
 import { EVERYTHING, matches, missingCount, options } from '../app/src/filter';
 import type { View } from '../app/src/filter';
@@ -23,6 +23,12 @@ test('search', () => {
   expect(find({ text: 'tops' })).toEqual(['tee', 'oxford']);
   expect(find({ text: 'rome wed' })).toEqual(['coat']);
   expect(find({ text: 'zebra' })).toEqual([]);
+  // Brands, however they are written, including ones Claude only suggested so far.
+  const brands = [item('beaver', { type: 'T-shirt', brand: "Buc-ee's" }), item('sicko', { suggestion: { brand: 'SICKOS' } as Item['suggestion'] }),
+    item('corrected', { brand: 'Gap', suggestion: { brand: 'SICKOS' } as Item['suggestion'] })];
+  const by = (text: string) => brands.filter((i) => matches(i, { ...EVERYTHING, text })).map((i) => i.id);
+  for (const text of ['bucees', "Buc-ee's", 'buc-ees', 'buc']) expect(by(text), text).toEqual(['beaver']);
+  expect(by('sickos')).toEqual(['sicko']);
 });
 test('filters widen within one kind and narrow across kinds', () => {
   expect(find({ color: ['White', 'Blue'] })).toEqual(['tee', 'oxford', 'jeans']);
@@ -44,6 +50,15 @@ test('fit and sleeves apart from type', () => {
   // A closet saved on the phone by an older version has no fit at all.
   const old = { ...items[0], fit: undefined } as unknown as Item;
   expect(matches(old, { ...EVERYTHING, fit: ['Baggy'] })).toBe(false);
+});
+test('an item is found by any of its colors', () => {
+  const flag = item('flag', { type: 'T-shirt', color: 'Navy, White, Red' });
+  for (const color of ['Navy', 'White', 'Red']) expect(matches(flag, { ...EVERYTHING, color: [color] })).toBe(true);
+  expect(matches(flag, { ...EVERYTHING, color: ['Green'] })).toBe(false);
+  expect(matches(flag, { ...EVERYTHING, text: 'red navy' })).toBe(true);
+  expect(options([flag], EVERYTHING, 'color').map((o) => o.value)).toEqual(['White', 'Navy', 'Red']);
+  expect(['Navy', 'Navy, White', 'Navy, White, Red', 'Navy, White, Red, Tan'].map(sayColors)).toEqual(['Navy', 'Navy and white', 'Navy, white, and red', 'Multicolor']);
+  expect([allowed('color', 'Navy, White'), allowed('color', 'Navy, Navy'), allowed('color', 'Navy, Mauve')]).toEqual([true, false, false]);
 });
 test('choices show how many items each would give', () => {
   expect(options(items, EVERYTHING, 'brand')).toEqual([{ value: 'Gap', count: 2 }, { value: 'Hermès', count: 1 }, { value: "Levi's", count: 1 }]);

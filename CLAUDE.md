@@ -49,6 +49,8 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Grouping: each photo starts as its own item. I tap the matching photos, then "Same item", and they collapse into one card. Undo appears right away, and "Split out" on any photo works at any time.
 - Photo size: photos up to 2560 pixels on the long side keep their exact dimensions. Larger ones are reduced to 2048. The app also keeps a small thumbnail. This saved copy is what "original" means in the app. The full file stays in my camera roll.
 - Photo files: a normal photo is saved as a JPEG. A cutout is saved as its colors (JPEG) plus its shape (PNG), combined on the phone.
+- An item can have several colors, up to 6, the main one first. Claude suggests all the main colors it sees, up to 4.
+- Search works on every detail, including brands. It also finds items still waiting for review, and uses what Claude suggested until something else is entered.
 - Fit and sleeves are separate from type, so a boxy short sleeve button-down is Shirt, Boxy, Short sleeve. Fit is for tops, layers, and bottoms, with different choices for bottoms. Sleeves are for tops. Both are optional and hidden where they do not apply.
 - Type, fit, sleeves, color, and pattern are picked from the lists in `shared/lists.ts`. Brand, size, and material are typed.
 - Offline: my closet and packing lists can be viewed offline, view only.
@@ -174,11 +176,13 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Deleting an item removes it from outfits and trips. Restoring that item from a backup does not put it back into outfits that still exist.
 - Neon branches `test-backup-step2`, `test-backup-step4`, `test-backup-step5`, `test-backup-stepA`, `test-backup-fit`, and `test-backup-names` are copies of the owner's closet from before tables changed.
 - The Claude key is a write-only secret on the Neon Function. Other deploys leave it as it is. It is never in the app, GitHub, or a file.
-- Claude is asked once per new item, about its main photo, after uploading. It is asked once about each photo marked as a label, sent at up to 1400 pixels so small print is readable. A label's answer wins over the garment's, and may replace an accepted brand or material only while it is still exactly Claude's guess. The phone sends a temporary JPEG of up to 1120 pixels on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. The first real request cost $0.00012, with the first, simpler question. The current one uses a larger photo and lets Claude think, so it costs more. Not measured yet.
+- Claude is asked once per new item, about its main photo, after uploading. It is asked once about each photo marked as a label, sent at up to 1400 pixels so small print is readable. A label's answer wins over the garment's, and its exact fabric may be offered in place of a material without percentages. The phone sends a temporary JPEG of up to 1120 pixels on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. The first real request cost $0.00012, with the first, simpler question. The current one uses a larger photo and lets Claude think, so it costs more. Not measured yet.
 - The server stops asking once $5 is recorded in a calendar month (UTC). Each area counts separately, so the spending limit in the Claude Console is the real cap.
 - Suggestions are not included in backups.
-- `VERSION` in `api/claude.ts` goes up when a question improves. Items without a type, name, or material are then asked once more. Dismissed suggestions stay dismissed until then.
-- Neon's free plan allows 10 branches, and all 10 are in use. An old backup branch has to go before a new one can be made. Ask first.
+- Colors share one text field, as "Navy, White". Items from before 2026-12-28 with one color needed no change.
+- A filled-in detail is only offered something that adds to it: more colors that include the current ones, or a label's exact fabric or brand. Items already in the closet are listed under Suggestions in Review only if Claude was asked after their last change.
+- `VERSION` in `api/claude.ts` goes up when a question improves. Every item is then asked about once more, at a few cents for the whole closet. Dismissed suggestions stay dismissed until then.
+- Neon's free plan allows 10 branches, and all 10 are in use. An old backup branch has to go before a new one can be made. Ask first. Until then, `node scripts/save-tables.mjs real` saves the closet's data, without photos, to `backups/` on the owner's Mac, which git ignores.
 - Changing an item's type clears a fit or sleeves that the new type cannot have.
 - The bottom bar is replaced by the action buttons while items are picked.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.

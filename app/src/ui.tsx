@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { loadFull, loadThumb } from './api';
 import type { Item, Version } from './api';
 import type { Part } from './cutout';
-import { COLORS } from '../../shared/lists';
+import { COLORS, sayColors } from '../../shared/lists';
 
 const ICONS = {
   plus: 'M12 4v16M4 12h16', x: 'm6 6 12 12M18 6 6 18', check: 'm5 12 5 5 9-10', right: 'm9 5 7 7-7 7', 
@@ -31,7 +31,7 @@ export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' :
 // "Navy striped sweater", built only from what has been filled in.
 function describe(item: Item) {
   const pattern = item.pattern && !['Solid', 'Other'].includes(item.pattern) ? item.pattern : null;
-  const words = [item.color, pattern, item.type ?? 'New item'].filter((w): w is string => !!w);
+  const words = [sayColors(item.color), pattern, item.type ?? 'New item'].filter((w): w is string => !!w);
   return words.map((w, i) => (i ? (w === 'T-shirt' ? w : w.toLowerCase()) : w)).join(' ');
 }
 export const title = (item: Item) => item.name || describe(item);

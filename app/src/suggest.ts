@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { SUGGESTED } from '../../shared/lists';
+import { SUGGESTED, sayColors, splitColors } from '../../shared/lists';
 import type { Suggestion } from '../../shared/lists';
 import { ApiError, api, isSignedIn, loadFull } from './api';
 import type { Closet, Item, Photo } from './api';
@@ -11,14 +11,23 @@ const AT_ONCE = 3;
 
 export const waitingForReview = (closet: Closet) => closet.items.filter((i) => !i.type && !i.archived);
 
-// Offered only for blank details, or where a label corrects what Claude judged by eye.
+// Offered for blank details. For one that is filled in, only what adds to it: more colors, or a label's exact fabric or brand.
 export function suggestedFor(item: Item): Partial<Suggestion> {
   return Object.fromEntries(SUGGESTED.filter((f) => {
     const now = item[f];
     const next = item.suggestion?.[f];
-    return next && next !== now && (!now || ((f === 'brand' || f === 'material') && item.guess?.[f] === now));
+    if (!next || next === now) return false;
+    if (!now) return true;
+    if (f === 'color') {
+      const more = splitColors(next);
+      return more.length > 1 && (now === 'Multicolor' || (more.length > splitColors(now).length && splitColors(now).every((c) => more.includes(c))));
+    }
+    if (f === 'material') return /\d/.test(next) && !/\d/.test(now);
+    return f === 'brand' && item.guess?.brand === now;
   }).map((f) => [f, item.suggestion![f]]));
 }
+// Items already in the closet that Claude has something new to say about, since they were last changed by hand.
+export const withSuggestions = (closet: Closet) => closet.items.filter((i) => i.type && !i.archived && i.news && Object.keys(suggestedFor(i)).length > 0);
 
 // Accepts what is offered for these items. Gives back a way to undo it.
 export async function acceptSuggestions(items: Item[]) {
@@ -39,7 +48,7 @@ export async function acceptSuggestions(items: Item[]) {
 export function inWords({ type, fit, sleeves, color, pattern, brand, size, material }: Partial<Suggestion>) {
   const lower = (s?: string | null) => (s === 'T-shirt' ? s : s?.toLowerCase());
   const said = [
-    [color, fit, type].filter(Boolean).map((w, i) => (i ? lower(w) : w)).join(' ') + (fit && !type ? ' fit' : ''),
+    [sayColors(color), fit, type].filter(Boolean).map((w, i) => (i ? lower(w) : w)).join(' ') + (fit && !type ? ' fit' : ''),
     lower(sleeves), pattern === 'Other' ? 'other pattern' : lower(pattern), /\d/.test(material ?? '') ? material : lower(material), brand, size && `size ${size}`,
   ].filter(Boolean).join(', ');
   return said.charAt(0).toUpperCase() + said.slice(1);

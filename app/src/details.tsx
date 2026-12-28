@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { COLORS, FIELDS, GROUPS, PATTERNS, TEXT_LIMIT, choicesFor, suits } from '../../shared/lists';
+import { COLORS, FIELDS, GROUPS, PATTERNS, MOST_COLORS, TEXT_LIMIT, choicesFor, joinColors, splitColors, suits } from '../../shared/lists';
 import type { Details, Field } from '../../shared/lists';
 import { api } from './api';
 import type { Item } from './api';
@@ -33,9 +33,12 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
   const choices = (f: Field, list: readonly string[], swatch = false) => (
     <div className="choices" role="group" aria-label={LABEL[f]}>
       {list.map((v) => {
-        const on = value(f) === v;
+        // Several colors can be on at once, in the order they were tapped.
+        const colors = f === 'color' ? splitColors(value(f)) : null;
+        const on = colors ? colors.includes(v) : value(f) === v;
         return (
-          <button key={v} className="choice" aria-pressed={on} onClick={() => change(f, on ? null : v)}>
+          <button key={v} className="choice" aria-pressed={on} disabled={!!colors && !on && colors.length >= MOST_COLORS}
+            onClick={() => change(f, colors ? joinColors(on ? colors.filter((c) => c !== v) : [...colors, v]) : on ? null : v)}>
             {swatch && <Swatch color={v} />}{v}
           </button>
         );
