@@ -1,8 +1,8 @@
 // Keeps the app itself on the phone so it opens quickly. Photos are cached by the app, not here.
 const BASE = '/Worn/';
 const PREFIX = `worn-shell:${BASE}:`;
-const CACHE = `${PREFIX}2fcd0580f07d`;
-const FILES = ["/Worn/","/Worn/icon.png","/Worn/manifest.webmanifest","/Worn/assets/index-BT7u5KP2.css","/Worn/assets/index-Dp8l6Ivi.js"];
+const CACHE = `${PREFIX}39e3fe6e2654`;
+const FILES = ["/Worn/","/Worn/icon.png","/Worn/manifest.webmanifest","/Worn/assets/index-B3Xi4XhR.js","/Worn/assets/index-BT7u5KP2.css"];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
