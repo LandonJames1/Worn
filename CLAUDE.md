@@ -6,7 +6,8 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 ## Status
 
 - Step 0 (plan): approved 2026-12-27.
-- Step 1 (phone test): not started. Do not start until the owner says so.
+- Step 1 (phone test): confirmed working on the owner's iPhone 2026-12-27.
+- Step 2 (design): not started. Do not start until the owner says so.
 
 ## What it is for
 
@@ -26,6 +27,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - A label photo is optional and can be added any time. Without AI, I type in any label details myself.
 - Only one photo and a type are required. Everything else can be blank.
 - New uploads have no type yet, so they wait in "Needs review" until I set one.
+- I can permanently delete a photo, an item, or several items at once. The app always asks first. Deleting an item's last photo deletes the item.
 - No photo editing in the app for now. I need to be able to replace a photo while the original is kept.
 - Grouping: each photo starts as its own item. I tap the matching photos, then "Same item", and they collapse into one card. Undo appears right away, and "Split out" on any photo works at any time.
 - Photo size: the app keeps a JPEG of up to 2048 pixels on the long side, plus a small thumbnail. This JPEG is what "original" means in the app. The full camera file stays in my camera roll.
@@ -71,7 +73,6 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - React, Vite and its React plugin, TypeScript: build the app
 - Hono: organize the API
 - pg: talk to the database
-- jose: verify sign-in tokens
 - AWS S3 client and presigner: create photo links for Neon storage
 - Neon's command line and config tools: deploy
 - Vitest, Playwright: testing
@@ -83,6 +84,19 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - App: a static site on GitHub Pages. It uses `#` addresses so refreshing any screen works. Base path, PWA start address, and service worker scope must match the Pages subfolder.
 - API: one Neon Function. Its address is public, so it checks who is calling on every request, rejects any account but mine, and allows only my GitHub Pages address in CORS.
 - Photos: go from the phone straight to a private Neon bucket using short-lived upload links made by the Function. Viewing links last about 15 minutes. Thumbnails are cached on the phone.
+
+### Areas
+
+- `real` (Neon branch `main`, site `/Worn/`): the real closet. Nothing is deployed here yet.
+- `test` (Neon branch `test`, site `/Worn/test/`, app name Worn Test): the owner's iPhone testing.
+- `dev` (Neon branch `dev`): automated tests only.
+
+### Commands
+
+- `npm test`: all automated checks, on `dev`
+- `node scripts/deploy-api.mjs <area>`: database tables, API, photo storage settings
+- `node scripts/publish-site.mjs <area>`: build and publish the site to the `gh-pages` branch
+- `node scripts/create-account.mjs <area>`: the owner runs this to set their email and password
 
 ### Data tables
 
@@ -96,9 +110,10 @@ GitHub's command line tool (`gh`) is also approved for setup.
 
 Checked against documentation on 2026-12-27 unless marked untested.
 
-- iPhone home screen apps can drop Neon's sign-in cookie (neondatabase/neon issue 12934, open). Do not depend on cookies. First try saving the session token in the app and sending it in the Authorization header. Neon does not document this, so it is untested. If it fails, have the Function handle sign-in and return a token.
-- Sessions may end after about 7 days without use. This is the default in Better Auth, which Neon uses. Neon's actual setting is unconfirmed.
-- Turn on Neon's `disable_sign_up` setting after creating my account. Neon's docs conflict on whether it is available, so test it.
+- iPhone home screen apps can drop Neon's sign-in cookie (neondatabase/neon issue 12934, open). Do not depend on cookies. Tested 2026-12-27: Neon does not accept its session token in the Authorization header. So the Function checks the password with Neon, then issues its own token. Only a hash of it is stored in the database.
+- The app checks for a new version each time it is opened and shows its version at the bottom of the closet. GitHub Pages lets phones reuse a page for 10 minutes, so the service worker always asks for the current one.
+- Sign-in lasts 90 days and renews with use. This is a default Claude chose, not a decision by the owner.
+- Turn on Neon's `disable_sign_up` setting after creating my account. Tested and working.
 - CORS only restrains browsers. The sign-in check is the real protection.
 - All GitHub Pages projects under one username share one web address and its saved browser data. Do not host untrusted code there.
 - A normal Neon branch copies the parent's data, photos, and accounts. Create the test branch while everything is empty, and never refresh it from real data.
