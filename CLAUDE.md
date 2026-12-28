@@ -1,0 +1,138 @@
+# Worn
+
+A personal wardrobe app, built as a PWA, one step at a time.
+Keep this file updated whenever a decision changes. It will be public: no secrets or personal data here.
+
+## Status
+
+- Step 0 (plan): approved 2026-12-27.
+- Step 1 (phone test): not started. Do not start until the owner says so.
+
+## What it is for
+
+Tracking the clothes in my closet, outfits I want to wear, and packing for trips. It should be comprehensive, easy to use, and beautiful. Only I will use it for now, mostly on my iPhone from the home screen.
+
+## Decided
+
+- Name: Worn, both for the app and the GitHub repository. The folder on my Mac stays named `Wore`. Do not rename it.
+- Hosting: GitHub Pages, from a public repository.
+- Database, sign-in, and photo storage: Neon, in a US East region.
+- Sign-in: email and password. One account, mine. Nobody else can register.
+- Bulk adding: I take photos in the iPhone Camera app, then select many at once in the app.
+- Uploading asks me for nothing except the photos.
+- Some items have one photo and some have several, such as front and back. Each item has one main photo, and I can change which one it is.
+- No AI for now. I fill in details in a review grid, where I can edit several items at once. Consider the Claude API after Step 6. It is paid, so ask first.
+- Brand and size are optional. I may add them later.
+- A label photo is optional and can be added any time. Without AI, I type in any label details myself.
+- Only one photo and a type are required. Everything else can be blank.
+- New uploads have no type yet, so they wait in "Needs review" until I set one.
+- No photo editing in the app for now. I need to be able to replace a photo while the original is kept.
+- Grouping: each photo starts as its own item. I tap the matching photos, then "Same item", and they collapse into one card. Undo appears right away, and "Split out" on any photo works at any time.
+- Photo size: the app keeps a JPEG of up to 2048 pixels on the long side, plus a small thumbnail. This JPEG is what "original" means in the app. The full camera file stays in my camera roll.
+- Offline: my closet and packing lists can be viewed offline, view only.
+- A filter for items with missing details.
+- Light and dark mode, following the iPhone setting.
+
+### Not included for now
+
+- Calendar for planning outfits by date
+- History of when I wore each item
+
+## Rules for how we work
+
+1. Do one step, then stop and wait for me to say "approved". Never start the next step early.
+2. Before each step, tell me in a few lines what you will build and what you need me to decide.
+3. If something is not under Decided, it is not decided. Ask me.
+4. After each step, give me a short checklist to test on my iPhone. Tell me what you tested and what you could not.
+5. After each step, re-check that everything from earlier steps still works.
+6. Fix problems before adding anything new.
+7. Commit after each approved step so we can go back.
+8. Test on a separate Neon branch. Never test on my real data.
+9. Before changing how data is stored, tell me, make a backup, and keep existing items working.
+10. Keep replies short and in plain language. If I ask for something that is a bad idea, say so.
+
+## Data rules
+
+- Never invent details. If something is unknown, leave it blank.
+- Never guess material from a garment photo. It comes only from a label, a product page, or me.
+- If AI is added later, mark its suggestions as suggestions until I approve them. Never overwrite something I entered.
+- Archive items by default. Permanent deletion needs a confirmation.
+
+## Cost and safety
+
+- Stay at $0. Never upgrade a plan, add a card, or turn on a paid feature without asking me.
+- Use only well-known, actively maintained packages. Ask before adding any that are not in the approved list below, and tell me why each is needed.
+- Assume the code is public. No passwords, keys, or personal data in the code or git history. Commit with GitHub's private noreply email address, never a real one.
+- Never ask me to paste a secret into chat. Tell me which command to run.
+- Photos are private. A photo link must not work for someone who is not signed in, except short-lived links the app creates for me.
+
+## Approved packages
+
+- React, Vite and its React plugin, TypeScript: build the app
+- Hono: organize the API
+- pg: talk to the database
+- jose: verify sign-in tokens
+- AWS S3 client and presigner: create photo links for Neon storage
+- Neon's command line and config tools: deploy
+- Vitest, Playwright: testing
+
+GitHub's command line tool (`gh`) is also approved for setup.
+
+## Structure
+
+- App: a static site on GitHub Pages. It uses `#` addresses so refreshing any screen works. Base path, PWA start address, and service worker scope must match the Pages subfolder.
+- API: one Neon Function. Its address is public, so it checks who is calling on every request, rejects any account but mine, and allows only my GitHub Pages address in CORS.
+- Photos: go from the phone straight to a private Neon bucket using short-lived upload links made by the Function. Viewing links last about 15 minutes. Thumbnails are cached on the phone.
+
+### Data tables
+
+- Items: type, color, pattern, brand, size, material, main photo, archived or not
+- Photos: which item it belongs to, garment or label, file sizes, which photo it replaced
+- Outfits: name, and the items in each
+- Trips: dates, destination, and chosen outfits and items
+- Packing list: one line per item per trip, with a checkbox
+
+## Technical notes
+
+Checked against documentation on 2026-12-27 unless marked untested.
+
+- iPhone home screen apps can drop Neon's sign-in cookie (neondatabase/neon issue 12934, open). Do not depend on cookies. First try saving the session token in the app and sending it in the Authorization header. Neon does not document this, so it is untested. If it fails, have the Function handle sign-in and return a token.
+- Sessions may end after about 7 days without use. This is the default in Better Auth, which Neon uses. Neon's actual setting is unconfirmed.
+- Turn on Neon's `disable_sign_up` setting after creating my account. Neon's docs conflict on whether it is available, so test it.
+- CORS only restrains browsers. The sign-in check is the real protection.
+- All GitHub Pages projects under one username share one web address and its saved browser data. Do not host untrusted code there.
+- A normal Neon branch copies the parent's data, photos, and accounts. Create the test branch while everything is empty, and never refresh it from real data.
+- A Neon restore does not bring photos back. Never overwrite a photo file: always save under a new name. The Step 5 export is the real backup.
+- Neon buckets allow every web address by default. Restrict them to the app's address.
+- Neon free plan, per project: 1 GB of database, 5 GB of files, 5 GB of transfer a month. Going over the transfer limit suspends the database. File storage counts all branches together, including the test branch.
+- Show photo storage used in the app. Monthly transfer has to be checked in Neon's console.
+- iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
+- Resize photos on the phone and convert them to JPEG before uploading. Upload a few at a time, show progress, and allow retrying failures without redoing the rest.
+
+## Steps
+
+**Step 0: Plan.** Done.
+
+**Step 1: Phone test.** Plain screens, no design. Set up Neon and GitHub Pages, deploy, and have me check on my iPhone that I can:
+- Install it to the home screen and sign in there
+- Close it fully, reopen it, and still be signed in
+- Select 10 photos at once, upload them, and still see them after reopening
+- Group two photos as one item
+
+Claude checks that a new account cannot be created and that photos cannot be opened when signed out. If sign-in or uploads fail on my iPhone, stop and give me options. Do not work around it silently.
+
+**Step 2: Design.** Show me three clearly different looks for the main closet screen, using placeholder items. I pick one before building further.
+
+**Step 3: Adding clothes.** Bulk photo upload, grouping photos into items, review grid with editing of several items at once. No AI.
+
+**Step 4: Closet.** Photo grid, search, filters including missing details, and an item page with all photos, editing, adding more photos or a label later, photo replacement, and archive.
+
+**Step 5: Backup.** Export all data and original photos, and import them again. Prove it works by restoring into a separate test branch. I will not load my real closet until this passes.
+
+**Step 6: Real use.** I add about 20 real items, including some with several photos, and say what was slow or annoying. Fix those before moving on. Then decide whether to add AI.
+
+**Step 7: Outfits.** Build an outfit from closet items, save it, and edit it.
+
+**Step 8: Trips.** Set dates and destination, add outfits or single items, and get a packing list with checkboxes. An item used in two outfits appears once.
+
+**Step 9: Final check.** Test everything together, then fix speed, layout, and wording problems.
