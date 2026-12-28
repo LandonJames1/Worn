@@ -1,4 +1,4 @@
-// Runs every automated check against the dev and restore branches. Never touches the real or test data.
+// Runs every automated check against the dev and restore branches. Never touches the owner's closet.
 // Usage: node scripts/test.mjs [types|search|api|build|phone|backup]   With no name, runs them all.
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';

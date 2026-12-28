@@ -1,10 +1,10 @@
-// Saves your Claude key in Neon. Usage: node scripts/set-claude-key.mjs test
+// Saves your Claude key in Neon. Usage: node scripts/set-claude-key.mjs real
 // The key goes only to Anthropic, to check it, and to Neon. It is not shown, saved, or written to any file here.
 import { execFileSync } from 'node:child_process';
 import { askHidden, target } from './lib.mjs';
 
 const t = target();
-if (t !== 'test' && t !== 'real') {
+if (t !== 'real') {
   console.error('Automated tests use made-up answers and never need a key.');
   process.exit(1);
 }

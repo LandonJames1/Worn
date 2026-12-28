@@ -12,9 +12,9 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Step 4 (closet): done 2026-12-28, with changes the owner asked for: item names, margins, bottom bar.
 - Step 5 (backup): built and proven in automated tests 2026-12-28. The owner has not yet confirmed saving and restoring a backup on the iPhone.
 - The owner then said to continue with the rest of the build, so Steps 7 and 8 were built together.
-- Step 6 (real use): the real app is set up and empty. Waiting for the owner to create their account and add about 20 items.
+- Step 6 (real use): under way. The owner does not want a separate test app, so on 2026-12-28 the closet they had been using in Worn Test, with 114 items, became the real one at `/Worn/`.
 - Step 7 (outfits) and Step 8 (trips): built 2026-12-28, waiting for the owner to test and approve.
-- Claude, Step A (suggested details), with fit, sleeves, and label reading: built in Worn Test 2026-12-28. The owner added their key there and it works. Waiting for them to test and approve. Not in the real app yet.
+- Claude, Step A (suggested details), with fit, sleeves, and label reading: built 2026-12-28. The owner added their key and it works. Waiting for them to approve.
 - Claude, Step B (outfit help): the owner likes the idea. Not started. First ask what they want help with most.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
@@ -25,6 +25,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 ## Decided
 
 - Name: Worn, both for the app and the GitHub repository. The folder on my Mac stays named `Wore`. Do not rename it.
+- One app for the owner, not a real one and a test one.
 - Hosting: GitHub Pages, from a public repository.
 - Database, sign-in, and photo storage: Neon, in a US East region.
 - Sign-in: email and password. One account, mine. Nobody else can register.
@@ -115,8 +116,9 @@ GitHub's command line tool (`gh`) is also approved for setup.
 
 ### Areas
 
-- `real` (Neon branch `main`, site `/Worn/`): the real closet. Make a Neon backup branch before changing its tables.
-- `test` (Neon branch `test`, site `/Worn/test/`, app name Worn Test): the owner's iPhone testing.
+- `real` (Neon branch `closet`, which was named `test` until 2026-12-28, site `/Worn/`): the owner's closet, with real items. There is no separate app for the owner to test in. Every change must pass all checks on `dev` and `restore` before it goes here. Make a Neon backup branch before changing its tables.
+- The Neon branch `main` is empty and unused. It is Neon's default branch, so it stays.
+- `/Worn/test/` still serves the old Worn Test app, which shows the same closet. Remove it once the owner says they use the Worn icon.
 - `dev` (Neon branch `dev`): automated tests only. The server tests use it.
 - `restore` (Neon branch `restore-check`): automated tests only, with its own separate photo storage. The phone tests use it, so they can run alongside the server tests. The backup test then restores into it from `dev` and compares every detail and file.
 - Neither ever has a Claude key. They use made-up answers from `api/fake-claude.ts`, so tests cost nothing.
@@ -169,7 +171,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Outfits and trips keep pointing at an item after it is grouped into another, and show the item it became part of. This is why undo works for them too.
 - Outfit names and trip dates are optional. Deleting an outfit or trip never deletes clothes.
 - Deleting an item removes it from outfits and trips. Restoring that item from a backup does not put it back into outfits that still exist.
-- Neon branches `test-backup-step2`, `test-backup-step4`, `test-backup-step5`, `test-backup-stepA`, `test-backup-fit`, and `test-backup-names` are copies of `test` from before tables changed.
+- Neon branches `test-backup-step2`, `test-backup-step4`, `test-backup-step5`, `test-backup-stepA`, `test-backup-fit`, and `test-backup-names` are copies of the owner's closet from before tables changed.
 - The Claude key is a write-only secret on the Neon Function. Other deploys leave it as it is. It is never in the app, GitHub, or a file.
 - Claude is asked once per new item, about its main photo, after uploading. It is asked once about each photo marked as a label, sent at up to 1400 pixels so small print is readable. A label's answer wins over the garment's, and may replace an accepted brand or material only while it is still exactly Claude's guess. The phone sends a temporary JPEG of up to 1120 pixels on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. The first real request cost $0.00012, with the first, simpler question. The current one uses a larger photo and lets Claude think, so it costs more. Not measured yet.
 - The server stops asking once $5 is recorded in a calendar month (UTC). Each area counts separately, so the spending limit in the Claude Console is the real cap.

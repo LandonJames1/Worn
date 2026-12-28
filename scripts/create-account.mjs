@@ -1,4 +1,4 @@
-// Creates the one account. Usage: node scripts/create-account.mjs test
+// Creates the one account. Usage: node scripts/create-account.mjs real
 // Your password goes only to Neon. It is not shown, saved, or written to any file.
 import { createInterface } from 'node:readline/promises';
 import pg from 'pg';

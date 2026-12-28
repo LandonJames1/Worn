@@ -1,5 +1,5 @@
-// Builds the app and publishes it to the gh-pages branch. Usage: node scripts/publish-site.mjs test
-// test goes to /Worn/test/, real goes to /Worn/. Publishing one leaves the other alone.
+// Builds the app and publishes it to the gh-pages branch. Usage: node scripts/publish-site.mjs real
+// The old Worn Test app at /Worn/test/ is left as it is until the owner has moved to /Worn/.
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,13 +22,8 @@ try {
     git(['remote', 'add', 'origin', remote], dir);
   }
   for (const k of ['user.name', 'user.email']) git(['config', k, git(['config', k])], dir);
-  if (t === 'test') {
-    rmSync(join(dir, 'test'), { recursive: true, force: true });
-    cpSync('dist', join(dir, 'test'), { recursive: true });
-  } else {
-    for (const f of readdirSync(dir)) if (!['.git', 'test'].includes(f)) rmSync(join(dir, f), { recursive: true });
-    cpSync('dist', dir, { recursive: true });
-  }
+  for (const f of readdirSync(dir)) if (!['.git', 'test'].includes(f)) rmSync(join(dir, f), { recursive: true });
+  cpSync('dist', dir, { recursive: true });
   writeFileSync(join(dir, '.nojekyll'), '');
   if (!existsSync(join(dir, 'index.html'))) {
     writeFileSync(join(dir, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Worn</title><p>Not ready yet.</p>');

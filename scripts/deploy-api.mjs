@@ -1,4 +1,4 @@
-// Usage: node scripts/deploy-api.mjs test
+// Usage: node scripts/deploy-api.mjs real
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

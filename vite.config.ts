@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// The real app lives at /Worn/ and the test app at /Worn/test/.
+// The app lives at /Worn/. Automated tests build it at /Worn/test/.
 const test = process.env.WORN_TARGET !== 'real';
 const base = test ? '/Worn/test/' : '/Worn/';
 const name = test ? 'Worn Test' : 'Worn';
