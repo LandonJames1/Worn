@@ -110,9 +110,15 @@ function App() {
   }, [offline, reload]);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.undo ? 10_000 : 3500);
+    const t = setTimeout(() => setToast(null), toast.undo || toast.text.length > 40 ? 3000 : 1500);
     return () => clearTimeout(t);
   }, [toast]);
+  // Once every photo has arrived, the upload message clears itself. Failed photos stay until they are dealt with.
+  useEffect(() => {
+    if (running || !uploads.length || uploads.some((u) => u.status !== 'done' && u.status !== 'already')) return;
+    const t = setTimeout(() => setUploads([]), 3000);
+    return () => clearTimeout(t);
+  }, [running, uploads]);
   if (!signedIn) return <SignIn done={() => setSignedIn(true)} />;
 
   const run = async (list: Upload[]) => {

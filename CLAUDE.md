@@ -55,6 +55,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - A filter for items with missing details.
 - Items can have an optional name, so I can search for something specific. Names are set one item at a time.
 - No help text anywhere: no instructions, tips, or explanations on any screen. Only status, errors, and questions before deleting or restoring.
+- Pop-ups show at the top of the screen for 1.5 seconds, or 3 if they have Undo or a long message. The upload message clears itself after 3.
 - Nothing on a page touches the edges of the screen, least of all photos.
 - Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Trips, Settings. No back arrows or buttons at the top that scroll away. Review opens from the closet when something is waiting. Archive is in Settings.
 - An item's page title is its name, or a description such as "White T-shirt" if it has none. The name is not repeated in the details.

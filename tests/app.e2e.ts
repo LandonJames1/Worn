@@ -270,6 +270,12 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   expect(await page.evaluate(async (b64) => { const i = new Image(); i.src = `data:image/jpeg;base64,${b64}`; await i.decode(); return i.height; }, sent[read])).toBe(1400);
   await page.screenshot({ path: 'test-results/suggest-label.png' });
   await page.getByRole('button', { name: 'Accept' }).click();
+  // Pop-ups show at the top, and only briefly, even with Undo.
+  const popup = page.locator('.toast', { hasText: 'Accepted' });
+  await expect(popup).toBeVisible();
+  expect((await popup.boundingBox())!.y).toBeLessThan(80);
+  await page.screenshot({ path: 'test-results/popup.png' });
+  await expect(popup).toHaveCount(0, { timeout: 3500 });
   await expect(page.locator('dd', { hasText: '80% cotton, 20% polyester' })).toBeVisible();
   await expect(page.getByText('Claude suggests')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Navy Rain Shirt' })).toBeVisible();
@@ -295,6 +301,7 @@ test('adding the same photo again makes no copy', async ({ page }) => {
   await uploaded(page, 2);
   await pick(page).setInputFiles(files);
   await expect(page.getByText('2 photos were already in your closet')).toBeVisible();
+  await expect(page.locator('.progress')).toHaveCount(0, { timeout: 4000 });
   await expect(tiles(page)).toHaveCount(2);
 });
 
