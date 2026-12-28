@@ -59,7 +59,7 @@ export function Chooser({ heading, closet, start, least = 0, header, save, cance
       )}
       {choices.length
         ? <Browser items={choices} view={view} setView={setView} picked={ids} onTap={(id) => setIds(flip(ids, id))} />
-        : <div className="empty"><p>Items show up here once they are in your closet and have a type.</p></div>}
+        : <div className="empty"><p>Your closet is empty.</p></div>}
       <div className="actions" role="toolbar" aria-label="Save or cancel">
         <a className="button" href={cancel}>Cancel</a>
         <button className="main" disabled={busy || chosen.length < least} onClick={async () => {
@@ -78,7 +78,7 @@ export function OutfitsPage({ closet, offline }: Shared) {
       {!offline && <div className="finder"><a className="main wide" href="#/outfit/new">New outfit</a></div>}
       {closet.outfits.length
         ? <div className="grid cols2">{closet.outfits.map((o) => <OutfitCard key={o.id} outfit={o} closet={closet} onClick={() => { location.hash = `#/outfit/${o.id}`; }} />)}</div>
-        : <div className="empty"><p>No outfits yet. Put together pieces from your closet and save them here.</p></div>}
+        : <div className="empty"><p>No outfits yet.</p></div>}
     </>
   );
 }
@@ -89,7 +89,7 @@ export function OutfitEditor({ outfit, ...props }: Shared & { outfit?: Outfit })
   return (
     <Chooser heading={outfit ? 'Edit outfit' : 'New outfit'} closet={props.closet} start={outfit?.itemIds ?? []} least={1} say={props.say}
       cancel={outfit ? `#/outfit/${outfit.id}` : '#/outfits'}
-      header={<label className="pad">Name<input value={name} maxLength={TEXT_LIMIT} autoComplete="off" autoCapitalize="sentences" placeholder="Optional" onChange={(e) => setName(e.target.value)} /></label>}
+      header={<label className="pad">Name<input value={name} maxLength={TEXT_LIMIT} autoComplete="off" autoCapitalize="sentences" onChange={(e) => setName(e.target.value)} /></label>}
       save={async (itemIds) => {
         await api('/outfits/save', { id, name, itemIds });
         await props.reload();

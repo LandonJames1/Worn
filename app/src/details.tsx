@@ -42,10 +42,10 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
   );
   const heading = (f: Field, note = '') => <h3>{LABEL[f]}{note && <small>{note}</small>}{mixed(f) && <small>These items differ</small>}</h3>;
 
-  const text = (f: Field, hint: string) => (
+  const text = (f: Field) => (
     <label key={f}>{LABEL[f]}
       <input value={value(f) ?? ''} maxLength={TEXT_LIMIT} autoComplete="off" autoCapitalize={f === 'size' ? 'characters' : f === 'name' ? 'sentences' : 'words'}
-        placeholder={mixed(f) ? 'These items differ' : hint} onChange={(e) => change(f, e.target.value)} />
+        placeholder={mixed(f) ? 'These items differ' : undefined} onChange={(e) => change(f, e.target.value)} />
     </label>
   );
 
@@ -68,14 +68,13 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
         <div className="offer"><p><span>Claude suggests</span><b>{inWords(offer)}</b></p>
           <button onClick={() => setSet((s) => tidy({ ...offer, ...s }))}>Use</button></div>
       )}
-      {items.length === 1 && text('name', "Optional, like Dad's old jacket")}
+      {items.length === 1 && text('name')}
       {heading('type')}
       {Object.entries(GROUPS).map(([group, types]) => <div key={group}>{choices('type', types)}</div>)}
       {(['fit', 'sleeves'] as const).map((f) => shared(f).length > 0 && <div key={f}>{heading(f)}{choices(f, shared(f))}</div>)}
       {heading('color')}{choices('color', Object.keys(COLORS), true)}
       {heading('pattern')}{choices('pattern', PATTERNS)}
-      <p className="hint">Everything below is optional.</p>
-      {(['brand', 'size', 'material'] as const).map((f) => text(f, f === 'material' ? 'From the label' : ''))}
+      {(['brand', 'size', 'material'] as const).map((f) => text(f))}
     </Sheet>
   );
 }

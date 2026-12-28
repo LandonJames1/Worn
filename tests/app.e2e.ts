@@ -280,8 +280,8 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   await expect(tiles(page)).toHaveCount(3);
   await expect(page.getByText('Navy boxy shirt, short sleeve, striped?')).toHaveCount(3);
   await tab(page, 'Settings').click();
-  await expect(page.getByText('of the $5 monthly limit used')).toBeVisible();
-  await page.getByText('monthly limit used').scrollIntoViewIfNeeded();
+  await expect(page.getByText('of $5 used this month')).toBeVisible();
+  await page.getByText('used this month').scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'test-results/suggest-settings.png' });
   expect(asked).toBe(before);
 });
@@ -575,7 +575,7 @@ test('the closet opens without a connection, view only', async ({ request, baseU
   await context.setOffline(true);
   page = await context.newPage();
   await page.goto('');
-  await expect(page.getByText("You're offline")).toBeVisible();
+  await expect(page.getByText('Offline, view only')).toBeVisible();
   await expect(page.locator('.tile img')).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'Add photos' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Select' })).toHaveCount(0);

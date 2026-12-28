@@ -104,7 +104,7 @@ function usePicking({ closet, reload, say }: Shared, visible: Item[], place: 'cl
     head: (cancel?: () => void) => (
       <div className="finder picker">
         <button className="word" onClick={() => setPicked(all ? [] : visible.map((i) => i.id))}>{all ? 'Select none' : 'Select all'}</button>
-        <span aria-live="polite">{n ? `${n} selected` : 'Tap to select'}</span>
+        <span aria-live="polite">{n} selected</span>
         <button className="word" disabled={!cancel && !n} onClick={() => { setPicked([]); cancel?.(); }}>{cancel ? 'Cancel' : 'Clear'}</button>
       </div>
     ),
@@ -137,7 +137,6 @@ function PickGrid({ items, pick, offline }: { items: Item[]; pick: Pick; offline
 export function ReviewPage(props: Shared) {
   const { offline, helper } = props;
   const items = waitingForReview(props.closet);
-  const suggested = items.some((i) => Object.keys(suggestedFor(i)).length);
   const pick = usePicking(props, items, 'review');
   return (
     <>
@@ -145,7 +144,6 @@ export function ReviewPage(props: Shared) {
       {props.panel}
       {items.length ? (
         <>
-          <p className="hint pad">First, tap photos of the same piece and choose Same item. Then tap items that match and choose Details to set their type.{suggested && ' If what Claude suggests under a photo is right, tap the photo and choose Accept.'}</p>
           {helper.left > 0 && <p className="hint pad" role="status">Claude is looking at {plural(helper.left, 'photo')}…</p>}
           {helper.problem && !offline && <p className="pad notice" role="status">No suggestions right now. {helper.problem} <button className="word" onClick={helper.retry}>Try again</button></p>}
           <PickGrid items={items} pick={pick} offline={offline} />
@@ -163,7 +161,7 @@ export function ArchivePage(props: Shared) {
       <h1><span>Archive</span><small>{items.length}</small></h1>
       {items.length
         ? <PickGrid items={items} pick={pick} offline={props.offline} />
-        : <div className="empty"><p>Nothing is archived. Items you put away show up here with all their photos and details.</p></div>}
+        : <div className="empty"><p>Nothing is archived.</p></div>}
     </>
   );
 }
@@ -273,7 +271,7 @@ export function ClosetPage(props: Shared) {
           onTap={(id) => (picking ? pick.toggle(id) : void (location.hash = `#/item/${id}`))} />
       )}
       {!typed.length && !waiting && !props.adding && (
-        <div className="empty"><p>Your closet is empty.{!offline && ' Choose as many photos as you like, all at once.'}</p>
+        <div className="empty"><p>Your closet is empty.</p>
           {!offline && <button className="main" onClick={() => props.add()}>Add photos</button>}</div>
       )}
       {picking && pick.bar}

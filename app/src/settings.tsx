@@ -54,11 +54,10 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
       <div className="pad item">
         <a className="line" href="#/archive"><span>Archive</span><span>{archived}<Icon name="right" /></span></a>
         <h2>Backup</h2>
-        <p>A backup is one file with every item, detail, photo, outfit, and trip, including your archive. Keep it somewhere other than this phone, such as iCloud Drive.</p>
-        <p className="hint">{last ? `Last saved ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}.` : 'No backup has been saved from this device yet.'}</p>
+        <p className="hint">{last ? `Last saved ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}.` : 'Never saved'}</p>
         {job && (
           <section className="progress job" aria-live="polite">
-            {job.running && <><p><b>{job.kind === 'backup' ? 'Getting photos' : 'Restoring items'}: {job.done} of {job.total}</b><span>Keep the app open</span></p><progress value={job.done} max={job.total || 1} /></>}
+            {job.running && <><p><b>{job.kind === 'backup' ? 'Getting photos' : 'Restoring items'}: {job.done} of {job.total}</b></p><progress value={job.done} max={job.total || 1} /></>}
             {job.error && <p role="alert">{job.error}</p>}
             {job.file && <p><b>Backup ready: {plural(job.items!, 'item')}, {plural(job.photos!, 'photo')}, {mb(job.file.size)}</b></p>}
             {job.result && (
@@ -87,7 +86,6 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
           if (file) void choose(file);
         }} />
         <h2>Items per row</h2>
-        <p>Pinch with two fingers in your closet, or choose here.</p>
         <div className="segments" role="group" aria-label="Items per row">
           {COLUMNS.map((n) => <button key={n} aria-pressed={cols === n} onClick={() => { setCols(n); saveColumns(n); }}>{n}</button>)}
         </div>
@@ -97,8 +95,8 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
           <>
             <h2>Claude</h2>
             <p>{closet.ai.ready
-              ? `Suggests details for new photos and reads labels. ${dollars(closet.ai.spent)} of the $${closet.ai.limit} monthly limit used.`
-              : 'Not set up yet.'}</p>
+              ? `${dollars(closet.ai.spent)} of $${closet.ai.limit} used this month`
+              : 'Not set up'}</p>
           </>
         )}
         <h2>App</h2>

@@ -186,7 +186,6 @@ dialog::backdrop { background: #0009; }
 .sheet-body { padding: 0 20px 16px; }
 .sheet-body h3 { display: flex; justify-content: space-between; margin: 20px 0 10px; font-size: 1.05rem; font-weight: 600; }
 .sheet-body h3 small { color: var(--soft); font-weight: 400; font-size: .9rem; }
-.sheet-body .hint { margin-top: 24px; }
 .sheet-foot { position: sticky; bottom: 0; padding: 10px 20px calc(12px + var(--safe-b)); background: var(--bg); }
 .sheet-foot .main { width: 100%; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }

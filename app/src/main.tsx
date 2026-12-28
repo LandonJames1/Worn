@@ -128,7 +128,7 @@ function App() {
     const to = list[0].to;
     if (to && [...ended.values()].every((s) => s === 'done')) {
       setUploads([]);
-      setToast({ text: 'replaces' in to ? 'Photo replaced. The earlier one is kept.' : `${plural(list.length, 'photo')} added` });
+      setToast({ text: 'replaces' in to ? 'Photo replaced' : `${plural(list.length, 'photo')} added` });
     }
   };
   const failed = uploads.filter((u) => u.status === 'failed');
@@ -136,10 +136,10 @@ function App() {
   const finished = uploads.filter((u) => u.status === 'done').length + already;
   const panel = uploads.length > 0 && (
     <section className="progress" aria-live="polite">
-      <p><b>{finished} of {plural(uploads.length, 'photo')} uploaded</b>{running && <span>Keep the app open</span>}
+      <p><b>{finished} of {plural(uploads.length, 'photo')} uploaded</b>
         {!running && !failed.length && <button className="square" aria-label="Dismiss" onClick={() => setUploads([])}><Icon name="x" /></button>}</p>
       {(running || failed.length > 0) && <progress value={finished} max={uploads.length} />}
-      {!running && already > 0 && <p>{already === 1 ? '1 photo was' : `${already} photos were`} already in your closet or archive, so no copy was made.</p>}
+      {!running && already > 0 && <p>{already === 1 ? '1 photo was' : `${already} photos were`} already in your closet or archive.</p>}
       {failed.length > 0 && !running && (
         <>
           <ul>{failed.map((u) => <li key={u.key}>{u.file.name}: {u.error}</li>)}</ul>
@@ -210,7 +210,7 @@ function App() {
       }} />
       {error && <p className="pad" role="alert">{error} <button className="word" onClick={reload}>Try again</button></p>}
       {!closet && !error && <p className="empty">Opening your closet…</p>}
-      {offline && <p className="offline" role="status">You're offline. You can look, but not change anything.</p>}
+      {offline && <p className="offline" role="status">Offline, view only</p>}
       {shared && show(shared)}
       <nav aria-label="Main">
         {tab('#/', 'Closet', 'closet', waiting)}

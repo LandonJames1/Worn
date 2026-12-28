@@ -114,7 +114,6 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add, helpe
       )}
       {versions && (
         <Sheet heading="Earlier photos" close={() => setVersions(false)}>
-          <p className="hint">Going back to one keeps the photo you have now in this list.</p>
           <div className="versions">
             {photo.earlier.map((e) => (
               <div key={e.id}><span className="stage"><Thumb photo={e} /></span>

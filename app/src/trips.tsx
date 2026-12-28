@@ -69,7 +69,7 @@ export function TripsPage({ closet, offline, reload }: Shared) {
       {!offline && <div className="finder"><button className="main wide" onClick={() => setAdding(true)}>New trip</button></div>}
       <div className="cards">{list(coming)}</div>
       {past.length > 0 && <><h2 className="section"><span>Past</span><small>{past.length}</small></h2><div className="cards">{list(past)}</div></>}
-      {!closet.trips.length && <div className="empty"><p>No trips yet. Add one, choose outfits and items, and get a packing list.</p></div>}
+      {!closet.trips.length && <div className="empty"><p>No trips yet.</p></div>}
       {adding && <TripSheet close={() => setAdding(false)} reload={reload} />}
     </>
   );
@@ -109,7 +109,7 @@ export function TripPage(props: Shared & { trip: Trip }) {
         } },
       ]} />}
       <h2 className="section"><span>Packing list</span><small>{items.length > 0 && `${packedCount(trip, closet)} of ${items.length}`}</small></h2>
-      {!items.length && <div className="empty"><p>Choose outfits or single items to fill this list.</p></div>}
+      {!items.length && <div className="empty"><p>Nothing to pack yet.</p></div>}
       {(Object.keys(GROUPS) as Group[]).concat('Other').filter((g, n, all) => all.indexOf(g) === n).map((g) => {
         const list = items.filter((i) => (groupOf(i) ?? 'Other') === g);
         return list.length > 0 && (
