@@ -1,11 +1,11 @@
 // Keeps the app itself on the phone so it opens quickly. Photos are cached by the app, not here.
 const BASE = '/Worn/test/';
 const PREFIX = `worn-shell:${BASE}:`;
-const CACHE = `${PREFIX}ed9b97d6ad23`;
-const FILES = ["/Worn/test/","/Worn/test/icon.png","/Worn/test/manifest.webmanifest","/Worn/test/assets/index-DihUoaHH.css","/Worn/test/assets/index-DmvgTLpn.js"];
+const CACHE = `${PREFIX}214558df3bc8`;
+const FILES = ["/Worn/test/","/Worn/test/icon.png","/Worn/test/manifest.webmanifest","/Worn/test/assets/index-DEg38bvu.js","/Worn/test/assets/index-DihUoaHH.css"];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
@@ -17,7 +17,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || !url.pathname.startsWith(BASE)) return;
   if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).catch(async () => (await caches.match(BASE)) ?? Response.error()));
+    // GitHub lets phones reuse a page for 10 minutes. Always ask for the current one.
+    e.respondWith(fetch(url.href, { cache: 'no-cache' }).catch(async () => (await caches.match(BASE)) ?? Response.error()));
   } else {
     e.respondWith(caches.match(e.request).then((hit) => hit ?? fetch(e.request)));
   }
