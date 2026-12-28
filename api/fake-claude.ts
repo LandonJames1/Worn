@@ -1,5 +1,5 @@
 // Stands in for Claude in automated tests only. The photo's own bytes choose the answer: "fake:credit" inside a photo
-// gives the error for an account without credit, and so on. Any other photo is a navy striped shirt.
+// gives the error for an account without credit, and so on. Any other garment is a boxy navy striped shirt.
 const errors: Record<string, [number, string, string]> = {
   credit: [402, 'billing_error', 'Your credit balance is too low to access the Anthropic API.'],
   key: [401, 'authentication_error', 'invalid x-api-key'],
@@ -15,7 +15,15 @@ export const fakeClaude: typeof fetch = async (_url, init) => {
     const [status, type, message] = errors[asked];
     return json(status, { type: 'error', error: { type, message } });
   }
-  const answer = asked === 'unsure' ? { type: 'Unsure', color: 'Purplish', pattern: 'Unsure' } : { type: 'Shirt', color: 'Navy', pattern: 'Striped' };
+  const unsure = Object.fromEntries(Object.keys(body.output_config.format.schema.properties).map((f) => [f, 'Unsure']));
+  const answers: Record<string, object> = {
+    unsure: { color: 'Purplish' },
+    // Things that do not go together, or do not fit, must be left out.
+    odd: { type: 'Jeans', fit: 'Boxy', sleeves: 'Long sleeve', brand: 'x'.repeat(200), material: '100% cotton' },
+    '': 'size' in unsure ? { brand: 'Gap', size: 'M', material: '80% cotton, 20%\n polyester' }
+      : { type: 'Shirt', fit: 'Boxy', sleeves: 'Short sleeve', color: 'Navy', pattern: 'Striped' },
+  };
+  const answer = { ...unsure, ...(answers[asked] ?? {}) };
   return json(200, {
     id: 'msg_fake', type: 'message', role: 'assistant', model: body.model,
     content: [{ type: 'text', text: asked === 'broken' ? '{"type":' : JSON.stringify(answer) }],

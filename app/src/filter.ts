@@ -1,15 +1,14 @@
-import { COLORS, FIELDS, GROUPS, PATTERNS, TYPES } from '../../shared/lists';
+import { CHOICES, FIELDS, applies, groupOfType } from '../../shared/lists';
 import type { Field, Group } from '../../shared/lists';
 import type { Item } from './api';
 
-export const FACETS = ['type', 'color', 'pattern', 'brand', 'size'] as const;
+export const FACETS = ['type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size'] as const;
 export type Facet = (typeof FACETS)[number];
 export const CAN_MISS = FIELDS.filter((f) => f !== 'type' && f !== 'name');
 export type View = { text: string; group: Group | null; missing: Field[] } & Record<Facet, string[]>;
-export const EVERYTHING: View = { text: '', group: null, missing: [], type: [], color: [], pattern: [], brand: [], size: [] };
+export const EVERYTHING: View = { text: '', group: null, missing: [], type: [], fit: [], sleeves: [], color: [], pattern: [], brand: [], size: [] };
 
-export const groupOf = (item: Item) =>
-  (Object.keys(GROUPS) as Group[]).find((g) => (GROUPS[g] as readonly string[]).includes(item.type ?? ''));
+export const groupOf = (item: Item) => groupOfType(item.type);
 
 // "T-shirt", "t shirt", and "tshirt" all match, with or without accents and capitals.
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').toLowerCase().replace(/\bt[ -]shirt/g, 'tshirt');
@@ -24,13 +23,13 @@ export function matches(item: Item, v: View) {
   const text = searchable(item);
   return plain(v.text).split(/\s+/).every((w) => text.includes(w))
     && (!v.group || groupOf(item) === v.group)
-    && FACETS.every((f) => !v[f].length || v[f].some((x) => item[f] !== null && same(x, item[f])))
-    && (!v.missing.length || v.missing.some((f) => !item[f]));
+    && FACETS.every((f) => !v[f].length || v[f].some((x) => !!item[f] && same(x, item[f])))
+    && (!v.missing.length || v.missing.some((f) => !item[f] && applies(f, item.type)));
 }
 
 // The values worth offering for one filter, with how many items each would show.
 export function options(items: Item[], v: View, facet: Facet) {
-  const order: readonly string[] | undefined = { type: TYPES, color: Object.keys(COLORS), pattern: PATTERNS, brand: undefined, size: undefined }[facet];
+  const order = CHOICES[facet];
   const found: string[] = [];
   for (const x of [...items.map((i) => i[facet]), ...v[facet]]) if (x && !found.some((y) => same(x, y))) found.push(x);
   found.sort((a, b) => (order ? order.indexOf(a) - order.indexOf(b) : a.localeCompare(b, undefined, { numeric: true })));

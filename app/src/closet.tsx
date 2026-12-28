@@ -146,7 +146,7 @@ export function ReviewPage(props: Shared) {
       {items.length ? (
         <>
           <p className="hint pad">First, tap photos of the same piece and choose Same item. Then tap items that match and choose Details to set their type.{suggested && ' If what Claude suggests under a photo is right, tap the photo and choose Accept.'}</p>
-          {helper.left > 0 && <p className="hint pad" role="status">Claude is looking at {plural(helper.left, 'item')}…</p>}
+          {helper.left > 0 && <p className="hint pad" role="status">Claude is looking at {plural(helper.left, 'photo')}…</p>}
           {helper.problem && !offline && <p className="pad notice" role="status">No suggestions right now. {helper.problem} <button className="word" onClick={helper.retry}>Try again</button></p>}
           <PickGrid items={items} pick={pick} offline={offline} />
         </>

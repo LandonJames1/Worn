@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { SUGGESTED } from '../../shared/lists';
 import type { Suggestion } from '../../shared/lists';
-import { ApiError, api, isSignedIn, loadThumb } from './api';
-import type { Closet, Item } from './api';
+import { ApiError, api, isSignedIn, loadFull, loadThumb } from './api';
+import type { Closet, Item, Photo } from './api';
 import { fit } from './cutout';
-import { mainPhoto } from './ui';
 
-const SIDE = 560; // Big enough to tell a color and a pattern, and small enough to cost almost nothing.
+// Big enough to tell a color and a pattern, or to read small print, and small enough to cost almost nothing.
+const SIDE = { garment: 560, label: 1400 };
 const AT_ONCE = 3;
 
 export const waitingForReview = (closet: Closet) => closet.items.filter((i) => !i.type && !i.archived);
@@ -15,22 +15,25 @@ export const waitingForReview = (closet: Closet) => closet.items.filter((i) => !
 export function suggestedFor(item: Item): Partial<Suggestion> {
   return Object.fromEntries(SUGGESTED.filter((f) => !item[f] && item.suggestion?.[f]).map((f) => [f, item.suggestion![f]]));
 }
-// "Navy shirt, striped". Every suggested detail is shown, so nothing is accepted unseen.
-export function inWords({ type, color, pattern }: Partial<Suggestion>) {
-  const kind = [color, color && type && type !== 'T-shirt' ? type.toLowerCase() : type].filter(Boolean).join(' ');
-  const look = pattern === 'Other' ? 'other pattern' : pattern?.toLowerCase();
-  return [kind, look].filter(Boolean).join(', ');
+// "Navy boxy shirt, short sleeve, striped". Every suggested detail is shown, so nothing is accepted unseen.
+export function inWords({ type, fit, sleeves, color, pattern, brand, size, material }: Partial<Suggestion>) {
+  const lower = (s?: string | null) => (s === 'T-shirt' ? s : s?.toLowerCase());
+  const said = [
+    [color, fit, type].filter(Boolean).map((w, i) => (i ? lower(w) : w)).join(' ') + (fit && !type ? ' fit' : ''),
+    lower(sleeves), pattern === 'Other' ? 'other pattern' : lower(pattern), material, brand, size && `size ${size}`,
+  ].filter(Boolean).join(', ');
+  return said.charAt(0).toUpperCase() + said.slice(1);
 }
 
 // A small temporary copy on plain gray, because a cutout's saved colors do not show its shape. The saved photo is not touched.
-async function smallCopy(item: Item) {
-  const { color, mask } = await loadThumb(mainPhoto(item));
+async function smallCopy(photo: Photo) {
+  const { color, mask } = await (photo.kind === 'label' ? loadFull(photo) : loadThumb(photo));
   const urls = [color, mask].map((b) => b && URL.createObjectURL(b));
   const open = async (url: string) => { const img = new Image(); img.src = url; await img.decode(); return img; };
   const canvas = document.createElement('canvas');
   try {
     const [c, m] = await Promise.all(urls.map((u) => u && open(u)));
-    const { width, height } = fit((c as HTMLImageElement).naturalWidth, (c as HTMLImageElement).naturalHeight, SIDE);
+    const { width, height } = fit((c as HTMLImageElement).naturalWidth, (c as HTMLImageElement).naturalHeight, SIDE[photo.kind]);
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d')!;
@@ -42,7 +45,7 @@ async function smallCopy(item: Item) {
     ctx.globalCompositeOperation = 'destination-over';
     ctx.fillStyle = '#c4c4c4';
     ctx.fillRect(0, 0, width, height);
-    return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+    return canvas.toDataURL('image/jpeg', photo.kind === 'label' ? 0.85 : 0.8).split(',')[1];
   } finally {
     canvas.width = canvas.height = 0;
     urls.forEach((u) => u && URL.revokeObjectURL(u));
@@ -51,7 +54,7 @@ async function smallCopy(item: Item) {
 
 export type Helper = { left: number; problem: string; retry: () => void };
 
-// Asks about each new item once, after its photos are uploaded. Stops at the first problem instead of repeating it.
+// Asks once about each new item, and once about each label, after photos are uploaded. Stops at the first problem instead of repeating it.
 export function useSuggestions(closet: Closet | null, setCloset: (f: (c: Closet | null) => Closet | null) => void, reload: () => Promise<void>, hold: boolean): Helper {
   const tried = useRef(new Set<string>());
   const working = useRef(false);
@@ -59,22 +62,23 @@ export function useSuggestions(closet: Closet | null, setCloset: (f: (c: Closet 
   const [problem, setProblem] = useState('');
   useEffect(() => {
     if (!closet?.ai?.ready || hold || working.current || problem) return;
-    const todo = waitingForReview(closet).filter((i) => !i.suggestion && !tried.current.has(i.mainPhotoId));
+    const todo = closet.items.flatMap((i) => i.photos.filter((p) => i.toAsk?.includes(p.id)).map((photo) => ({ id: i.id, photo, key: `${photo.id} ${photo.kind}` })))
+      .filter((x) => !tried.current.has(x.key));
     if (!todo.length) return;
     working.current = true;
     setLeft(todo.length);
     let stopped = '';
     const worker = async () => {
-      for (let item = todo.shift(); item && !stopped; item = todo.shift()) {
-        const { id, mainPhotoId } = item;
-        tried.current.add(mainPhotoId);
+      for (let next = todo.shift(); next && !stopped; next = todo.shift()) {
+        const { id, photo, key } = next;
+        tried.current.add(key);
         try {
-          const { suggestion } = await api<{ suggestion: Suggestion | null }>('/suggestions', { photoId: mainPhotoId, image: await smallCopy(item) });
-          if (suggestion) setCloset((c) => c && { ...c, items: c.items.map((i) => (i.id === id ? { ...i, suggestion } : i)) });
+          const { suggestion } = await api<{ suggestion: Suggestion | null }>('/suggestions', { photoId: photo.id, image: await smallCopy(photo) });
+          if (suggestion) setCloset((c) => c && { ...c, items: c.items.map((i) => (i.id === id ? { ...i, suggestion, toAsk: i.toAsk?.filter((p) => p !== photo.id) } : i)) });
         } catch (e) {
           // A photo that cannot be read, or no longer needs an answer, is skipped. Anything else would fail for every photo.
           if (e instanceof ApiError && e.status !== 400 && e.status !== 404) {
-            tried.current.delete(mainPhotoId);
+            tried.current.delete(key);
             stopped = e.message;
           }
         }

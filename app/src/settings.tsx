@@ -97,7 +97,7 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
           <>
             <h2>Claude</h2>
             <p>{closet.ai.ready
-              ? `Suggests a type, color, and pattern for new photos. ${dollars(closet.ai.spent)} of the $${closet.ai.limit} monthly limit used.`
+              ? `Suggests details for new photos and reads labels. ${dollars(closet.ai.spent)} of the $${closet.ai.limit} monthly limit used.`
               : 'Not set up yet.'}</p>
           </>
         )}

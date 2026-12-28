@@ -9,7 +9,7 @@ const PHOTO_CACHE = `worn-photos-2:${BASE}`;
 
 export type Version = { id: string; kind: 'garment' | 'label'; width: number | null; height: number | null; thumbUrl: string; thumbMaskUrl: string | null };
 export type Photo = Version & { earlier: Version[] };
-export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[]; suggestion?: Suggestion | null };
+export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[]; suggestion?: Suggestion | null; toAsk?: string[] };
 export type Closet = { items: Item[]; storage: { used: number; limit: number }; ai?: { ready: boolean; spent: number; limit: number } } & Plans;
 
 export class ApiError extends Error {

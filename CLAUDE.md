@@ -14,7 +14,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - The owner then said to continue with the rest of the build, so Steps 7 and 8 were built together.
 - Step 6 (real use): the real app is set up and empty. Waiting for the owner to create their account and add about 20 items.
 - Step 7 (outfits) and Step 8 (trips): built 2026-12-28, waiting for the owner to test and approve.
-- Claude, Step A (suggested details): built in Worn Test 2026-12-28, waiting for the owner to add a key, test, and approve. Not in the real app yet.
+- Claude, Step A (suggested details), with fit, sleeves, and label reading: built in Worn Test 2026-12-28. The owner added their key there and it works. Waiting for them to test and approve. Not in the real app yet.
 - Claude, Step B (outfit help): the owner likes the idea. Not started. First ask what they want help with most.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
@@ -32,7 +32,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Uploading asks me for nothing except the photos.
 - Some items have one photo and some have several, such as front and back. Each item has one main photo, and I can change which one it is.
 - I fill in details in a review grid, where I can edit several items at once.
-- Claude suggests type, color, and pattern for new photos. Suggestions are stored apart from the item and only count once I accept them. Accepting fills blanks and never replaces what I entered.
+- Claude suggests type, fit, sleeves, color, pattern, brand, and material for new photos, and reads brand, size, and material from label photos. Suggestions are stored apart from the item and only count once I accept them. Accepting fills blanks and never replaces what I entered.
 - Clothing photos may be sent to Anthropic for this.
 - Claude may cost up to $5 a month, and as little as possible. Use the cheapest model that does the job: Claude Haiku 5.5 for details.
 - Long-term goal: the app should help me dress better, not just track my closet.
@@ -48,7 +48,8 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Grouping: each photo starts as its own item. I tap the matching photos, then "Same item", and they collapse into one card. Undo appears right away, and "Split out" on any photo works at any time.
 - Photo size: photos up to 2560 pixels on the long side keep their exact dimensions. Larger ones are reduced to 2048. The app also keeps a small thumbnail. This saved copy is what "original" means in the app. The full file stays in my camera roll.
 - Photo files: a normal photo is saved as a JPEG. A cutout is saved as its colors (JPEG) plus its shape (PNG), combined on the phone.
-- Type, color, and pattern are picked from the lists in `shared/lists.ts`. Brand, size, and material are typed.
+- Fit and sleeves are separate from type, so a boxy short sleeve button-down is Shirt, Boxy, Short sleeve. Fit is for tops, layers, and bottoms, with different choices for bottoms. Sleeves are for tops. Both are optional and hidden where they do not apply.
+- Type, fit, sleeves, color, and pattern are picked from the lists in `shared/lists.ts`. Brand, size, and material are typed.
 - Offline: my closet and packing lists can be viewed offline, view only.
 - A filter for items with missing details.
 - Items can have an optional name, so I can search for something specific. Names are set one item at a time.
@@ -79,7 +80,8 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 ## Data rules
 
 - Never invent details. If something is unknown, leave it blank.
-- Never guess material from a garment photo. It comes only from a label, a product page, or me.
+- Material from a garment photo may only be a suggestion of what is plainly visible: denim, leather, corduroy, or knit. Exact fabric comes only from a label, a product page, or me.
+- Claude suggests a brand only when its name or logo is readable.
 - Mark AI suggestions as suggestions until I approve them. Never overwrite something I entered.
 - Archive items by default. Permanent deletion needs a confirmation.
 
@@ -127,7 +129,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 
 ### Data tables
 
-- Items: name, type, color, pattern, brand, size, material, main photo, archived or not
+- Items: name, type, fit, sleeves, color, pattern, brand, size, material, main photo, archived or not
 - Photos: which item it belongs to, garment or label, color and shape files with sizes, which photo it replaced
 - Groupings: what each "Same item" changed, so it can be undone
 - Suggestions: what Claude suggested for a photo, kept apart from the item
@@ -165,11 +167,12 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Outfits and trips keep pointing at an item after it is grouped into another, and show the item it became part of. This is why undo works for them too.
 - Outfit names and trip dates are optional. Deleting an outfit or trip never deletes clothes.
 - Deleting an item removes it from outfits and trips. Restoring that item from a backup does not put it back into outfits that still exist.
-- Neon branches `test-backup-step2`, `test-backup-step4`, `test-backup-step5`, and `test-backup-stepA` are copies of `test` from before tables changed.
+- Neon branches `test-backup-step2`, `test-backup-step4`, `test-backup-step5`, `test-backup-stepA`, and `test-backup-fit` are copies of `test` from before tables changed.
 - The Claude key is a write-only secret on the Neon Function. Other deploys leave it as it is. It is never in the app, GitHub, or a file.
-- Claude is asked once per new item, about its main photo, after uploading. The phone sends a temporary 560 pixel JPEG on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. Estimated cost is about a hundredth of a cent per item, not yet measured.
+- Claude is asked once per new item, about its main photo, after uploading. It is asked once about each photo marked as a label, sent at up to 1400 pixels so small print is readable. A label's answer wins over the garment's. The phone sends a temporary 560 pixel JPEG on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. The first real request cost $0.00012, before fit, brand, and material were added.
 - The server stops asking once $5 is recorded in a calendar month (UTC). Each area counts separately, so the spending limit in the Claude Console is the real cap.
 - Suggestions are not included in backups.
+- Changing an item's type clears a fit or sleeves that the new type cannot have.
 - The bottom bar is replaced by the action buttons while items are picked.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
 - Resize photos on the phone and convert them to JPEG before uploading. Upload a few at a time, show progress, and allow retrying failures without redoing the rest.

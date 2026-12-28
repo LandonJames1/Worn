@@ -4,11 +4,12 @@ import type { Item } from './api';
 import { archive, usedIn } from './closet';
 import type { Shared } from './closet';
 import { DetailsSheet, LABEL } from './details';
-import { FIELDS } from '../../shared/lists';
+import { inWords, suggestedFor } from './suggest';
+import { FIELDS, applies } from '../../shared/lists';
 import { Full, Icon, QuickRow, Sheet, Thumb, message, plural, title } from './ui';
 import type { Quick } from './ui';
 
-export function ItemPage({ item, closet, reload, say, offline, panel, add }: Shared & { item?: Item }) {
+export function ItemPage({ item, closet, reload, say, offline, panel, add, helper }: Shared & { item?: Item }) {
   const [current, setCurrent] = useState(item?.mainPhotoId ?? '');
   const [zoom, setZoom] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -59,6 +60,9 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add }: Sha
     <button key={name} className={danger ? 'danger' : ''} disabled={busy} onClick={() => { setManaging(false); run(); }}>{name}</button>
   );
 
+  const offer = canChange ? suggestedFor(item) : {};
+  const offered = Object.keys(offer);
+
   return (
     <>
       <button className="stage hero" aria-label="Open full size photo" onClick={() => setZoom(true)}>
@@ -81,7 +85,17 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add }: Sha
         { name: 'Photos', icon: 'photos', run: () => setManaging(true) },
         { name: 'Archive', icon: 'archive', run: () => void putAway(true) }, removeItem,
       ]} />}
-      <dl className="pad">{FIELDS.filter((f) => f !== 'name').map((f) => <div key={f}><dt>{LABEL[f]}</dt><dd className={item[f] ? '' : 'none'}>{item[f] ?? 'Not added'}</dd></div>)}</dl>
+      {canChange && !!item.toAsk?.length && helper.left > 0 && <p className="hint pad" role="status">Claude is looking at this…</p>}
+      {canChange && !!item.toAsk?.length && helper.problem && <p className="pad notice" role="status">No suggestions right now. {helper.problem} <button className="word" onClick={helper.retry}>Try again</button></p>}
+      {offered.length > 0 && (
+        <div className="offer beside"><p><span>Claude suggests</span><b>{inWords(offer)}</b></p>
+          <button disabled={busy} onClick={() => act(async () => {
+            await api('/items/details', { itemIds: [item.id], set: offer, onlyBlank: true });
+            await reload();
+            say({ text: 'Accepted', undo: () => api('/items/details', { itemIds: [item.id], set: Object.fromEntries(offered.map((f) => [f, null])) }) });
+          })}>Accept</button></div>
+      )}
+      <dl className="pad">{FIELDS.filter((f) => f !== 'name' && (item[f] || applies(f, item.type))).map((f) => <div key={f}><dt>{LABEL[f]}</dt><dd className={item[f] ? '' : 'none'}>{item[f] ?? 'Not added'}</dd></div>)}</dl>
       {zoom && <button className="zoom" aria-label="Close photo" onClick={() => setZoom(false)}><Full photo={photo} /><span className="square"><Icon name="x" /></span></button>}
       {managing && canChange && (
         <Sheet heading="Photos" close={() => setManaging(false)}>

@@ -5,9 +5,9 @@ import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { CHOICES, FIELDS, TEXT_LIMIT } from '../shared/lists';
+import { CHOICES, FIELDS, FROM_LABEL, SUGGESTED, TEXT_LIMIT, TYPES, choicesFor, suits } from '../shared/lists';
 import type { Field, Suggestion } from '../shared/lists';
-import { MONTHLY_LIMIT_DOLLARS, claudeReady, explain, suggestDetails } from './claude';
+import { MONTHLY_LIMIT_DOLLARS, NOTHING, claudeReady, explain, suggestDetails } from './claude';
 import type { Outfit, Plans, Trip } from '../shared/plans';
 import type { Backup, BackupItem, BackupPhoto } from '../shared/backup';
 
@@ -17,7 +17,7 @@ const VIEW_LINK_SECONDS = 15 * 60;
 const SESSION_DAYS = 90;
 const MAX_FULL_BYTES = 8 * 1024 * 1024;
 const MAX_THUMB_BYTES = 512 * 1024;
-const MAX_ASK_CHARS = 700_000;
+const MAX_ASK_CHARS = 1_500_000;
 const STORAGE_LIMIT_BYTES = 5 * 1024 ** 3;
 
 const origins = (process.env.APP_ORIGINS ?? '').split(',').filter(Boolean);
@@ -213,14 +213,36 @@ async function spentThisMonth(): Promise<number> {
   return r.spent;
 }
 
+// What Claude suggests for each item, and which photos it has not been asked about yet. A label wins over a guess from the garment.
+async function suggestions(itemId: string | null = null) {
+  const { rows } = await pool.query(
+    `select i.id, i.main_photo_id as main, i.type is null as "noType", ${FROM_LABEL.map((f) => `i.${f} is null`).join(' or ')} as "noLabelInfo",
+            json_agg(json_build_object('id', p.id, 'kind', p.kind, 'current', p.id not in ${REPLACED}, 'answer',
+              case when s.answered_at is not null and s.kind = p.kind then json_build_object(${SUGGESTED.map((f) => `'${f}', s.${f}`).join(', ')}) end)
+              order by p.created_at, p.id) as photos
+       from items i join photos p on p.item_id = i.id and p.uploaded_at is not null left join suggestions s on s.photo_id = p.id
+      where i.merged_into is null and i.archived_at is null and ($1::uuid is null or i.id = $1)
+      group by i.id`, [itemId]);
+  type P = { id: string; kind: string; current: boolean; answer: Suggestion | null };
+  return new Map(rows.map((i) => {
+    const labels = (i.photos as P[]).filter((p) => p.kind === 'label' && p.current);
+    const garments = (i.photos as P[]).filter((p) => p.kind === 'garment');
+    const garment = garments.find((p) => p.id === i.main && p.answer) ?? garments.find((p) => p.answer);
+    const answers = [...labels, garment].map((p) => p?.answer).filter((a) => !!a);
+    const suggestion = answers.length ? { ...NOTHING } : null;
+    if (suggestion) for (const f of SUGGESTED) suggestion[f] = answers.find((a) => a[f])?.[f] ?? null;
+    const toAsk = [
+      ...(i.noType && !garment ? garments.filter((p) => p.id === i.main) : []),
+      ...(i.noLabelInfo ? labels.filter((p) => !p.answer) : []),
+    ].map((p) => p.id);
+    return [i.id as string, { suggestion, toAsk }];
+  }));
+}
+
 app.get('/items', async (c) => {
   const { rows } = await pool.query(
-    `select i.id, i.name, i.type, i.color, i.pattern, i.brand, i.size, i.material, i.main_photo_id as "mainPhotoId",
+    `select i.id, ${FIELDS.map((f) => `i.${f}`).join(', ')}, i.main_photo_id as "mainPhotoId",
             i.archived_at is not null as archived,
-            (select json_build_object('type', s.type, 'color', s.color, 'pattern', s.pattern)
-               from suggestions s join photos sp on sp.id = s.photo_id
-              where sp.item_id = i.id and s.answered_at is not null
-              order by sp.id = i.main_photo_id desc, sp.created_at, sp.id limit 1) as suggestion,
             json_agg(json_build_object('id', p.id, 'width', p.width, 'height', p.height, 'thumb', p.thumb_key, 'mask', p.thumb_mask_key,
                        'kind', p.kind, 'replaces', p.replaces_photo_id) order by p.created_at, p.id) as photos
        from items i join photos p on p.item_id = i.id and p.uploaded_at is not null
@@ -234,7 +256,9 @@ app.get('/items', async (c) => {
     id: p.id, kind: p.kind, width: p.width, height: p.height,
     thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
   });
+  const suggested = await suggestions();
   for (const item of rows) {
+    Object.assign(item, suggested.get(item.id) ?? { suggestion: null, toAsk: [] });
     const all: Row[] = item.photos;
     const replaced = new Set(all.map((p) => p.replaces));
     const chains = all.filter((p) => !replaced.has(p.id)).map((p) => versionsOf(p, all));
@@ -369,11 +393,19 @@ app.post('/items/details', async (c) => {
   // Accepting a suggestion only fills blanks. If a detail was entered in the meantime, that one stays.
   const onlyBlank = body.onlyBlank === true;
   if (ids.length > 1 && set.some(([f]) => f === 'name')) return fail(c, 400, 'Name one item at a time');
-  // Field names come from the fixed list above, never from the request.
-  const { rowCount } = await pool.query(
-    `update items set ${set.map(([f], i) => (onlyBlank ? `${f} = coalesce(${f}, $${i + 2})` : `${f} = $${i + 2}`)).join(', ')}, updated_at = now()
-      where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [ids, ...set.map(([, v]) => v)]);
-  return c.json({ changed: rowCount });
+  const changed = await transaction(async (db) => {
+    // Field names come from the fixed list above, never from the request.
+    const { rowCount } = await db.query(
+      `update items set ${set.map(([f], i) => (onlyBlank ? `${f} = coalesce(${f}, $${i + 2})` : `${f} = $${i + 2}`)).join(', ')}, updated_at = now()
+        where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [ids, ...set.map(([, v]) => v)]);
+    // A shirt's fit or sleeves mean nothing once it is marked as a bag.
+    const pairs = (field: 'fit' | 'sleeves') => TYPES.flatMap((t) => choicesFor(field, t).map((v) => `${t}/${v}`));
+    await db.query(
+      `update items set fit = case when type || '/' || fit = any($2) then fit end, sleeves = case when type || '/' || sleeves = any($3) then sleeves end
+        where id = any($1::uuid[]) and merged_into is null and archived_at is null and type is not null`, [ids, pairs('fit'), pairs('sleeves')]);
+    return rowCount;
+  });
+  return c.json({ changed });
 });
 
 // Asks Claude about one photo, once. The answer is stored as a suggestion and never changes the item.
@@ -382,39 +414,38 @@ app.post('/suggestions', async (c) => {
   // The app sends a small JPEG, which always starts with these characters.
   if (!isUuid(photoId) || typeof image !== 'string' || image.length > MAX_ASK_CHARS || !/^\/9j\/[\w+/]*=*$/.test(image)) return fail(c, 400, 'Bad photo');
   if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
-  const { rows: [photo] } = await pool.query(
-    `select p.id from photos p join items i on i.id = p.item_id
-      where p.id = $1 and p.kind = 'garment' and i.type is null and i.archived_at is null`, [photoId]);
-  if (!photo) return fail(c, 404, 'That photo does not need suggestions');
+  const { rows: [photo] } = await pool.query('select item_id as "itemId", kind from photos where id = $1 and uploaded_at is not null', [photoId]);
+  const item = photo && (await suggestions(photo.itemId)).get(photo.itemId);
+  if (!item) return fail(c, 404, 'That photo does not need suggestions');
+  const reply = async () => c.json({ suggestion: (await suggestions(photo.itemId)).get(photo.itemId)?.suggestion ?? null });
+  if (!item.toAsk.includes(photoId)) return reply();
   if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Suggestions are paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
   // Claims the photo first, so two phones asking at once pay only once. A claim that never got an answer expires.
+  // A photo is asked about again only if it was marked as a label since, or stopped being one.
   const { rowCount: claimed } = await pool.query(
-    `insert into suggestions (photo_id) values ($1)
-     on conflict (photo_id) do update set asked_at = now()
-       where suggestions.answered_at is null and suggestions.asked_at < now() - interval '2 minutes'`, [photoId]);
-  if (!claimed) {
-    const { rows: [s] } = await pool.query('select type, color, pattern from suggestions where photo_id = $1 and answered_at is not null', [photoId]);
-    return c.json({ suggestion: s ?? null });
-  }
+    `insert into suggestions (photo_id, kind) values ($1, $2)
+     on conflict (photo_id) do update set asked_at = now(), answered_at = null, kind = excluded.kind
+       where suggestions.kind is distinct from excluded.kind
+          or (suggestions.answered_at is null and suggestions.asked_at < now() - interval '2 minutes')`, [photoId, photo.kind]);
+  if (!claimed) return reply();
   const answer = (s: Suggestion) => pool.query(
-    'update suggestions set type = $2, color = $3, pattern = $4, answered_at = now() where photo_id = $1', [photoId, s.type, s.color, s.pattern]);
+    `update suggestions set ${SUGGESTED.map((f, i) => `${f} = $${i + 3}`).join(', ')}, answered_at = now() where photo_id = $1 and kind = $2`,
+    [photoId, photo.kind, ...SUGGESTED.map((f) => s[f])]);
   try {
-    const { suggestion, usage } = await suggestDetails(image);
+    const { suggestion, usage } = await suggestDetails(image, photo.kind);
     await pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
-      ['details', usage.model, usage.input, usage.output, usage.dollars]);
+      [photo.kind === 'label' ? 'label' : 'details', usage.model, usage.input, usage.output, usage.dollars]);
     await answer(suggestion);
-    return c.json({ suggestion });
   } catch (e) {
     const { error, blank } = explain(e);
-    if (blank) {
-      const nothing = { type: null, color: null, pattern: null };
-      await answer(nothing);
-      return c.json({ suggestion: nothing });
+    if (!blank) {
+      console.warn('Claude request failed:', e instanceof Error ? e.message : e);
+      await pool.query('delete from suggestions where photo_id = $1 and answered_at is null', [photoId]);
+      return fail(c, 503, error);
     }
-    console.warn('Claude request failed:', e instanceof Error ? e.message : e);
-    await pool.query('delete from suggestions where photo_id = $1 and answered_at is null', [photoId]);
-    return fail(c, 503, error);
+    await answer(NOTHING);
   }
+  return reply();
 });
 
 app.post('/photos/:id/main', async (c) => {
@@ -479,14 +510,14 @@ app.post('/items/group', async (c) => {
   if (ids.length < 2 || ids.length > 50 || !ids.every(isUuid)) return fail(c, 400, 'Pick at least two items');
   const groupingId = await transaction(async (db) => {
     const { rows } = await db.query(
-      `select id, main_photo_id, name, type, color, pattern, brand, size, material from items
+      `select id, main_photo_id, ${FIELDS.join(', ')} from items
         where id = any($1::uuid[]) and archived_at is null and merged_into is null order by id for update`, [ids]);
     if (rows.length !== ids.length) return null;
     const [keep, ...rest] = ids.map((id) => rows.find((r) => r.id === id));
     const { rows: photos } = await db.query('select id, item_id from photos where item_id = any($1::uuid[])', [rest.map((r) => r.id)]);
     const filled: Partial<Record<Field, string>> = {};
     for (const f of FIELDS) {
-      const value = keep[f] ? null : rest.find((r) => r[f])?.[f];
+      const value = keep[f] ? null : rest.find((r) => r[f] && suits(f, r[f], keep.type ?? filled.type))?.[f];
       if (value) filled[f] = value;
     }
     const names = Object.keys(filled) as Field[];
@@ -608,7 +639,7 @@ app.get('/export', async (c) => {
        from items i join photos p on p.item_id = i.id and p.uploaded_at is not null
       where i.merged_into is null
       group by i.id order by i.created_at, i.id`);
-  return c.json({ app: 'Worn', version: 2, savedAt: new Date().toISOString(), items: rows, ...(await plans()) } satisfies Backup);
+  return c.json({ app: 'Worn', version: 3, savedAt: new Date().toISOString(), items: rows, ...(await plans()) } satisfies Backup);
 });
 
 // Reads one item from a backup, or gives null if anything about it is not as expected.

@@ -327,8 +327,10 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
   const ask = (photoId: string, image = picture()) => call('/suggestions', { photoId, image });
   type Suggested = { type: string | null; color: string | null; pattern: string | null; suggestion: unknown };
   const now = async (photo: string) => (await itemOf(photo)) as unknown as Suggested;
-  const blank = { type: null, color: null, pattern: null };
-  const shirt = { type: 'Shirt', color: 'Navy', pattern: 'Striped' };
+  const none = { brand: null, size: null, material: null };
+  const blank = { type: null, fit: null, sleeves: null, color: null, pattern: null, ...none };
+  const seen = { type: 'Shirt', fit: 'Boxy', sleeves: 'Short sleeve', color: 'Navy', pattern: 'Striped' };
+  const shirt = { ...seen, ...none };
   const before = await ai();
   expect(before).toMatchObject({ ready: true, limit: 5 });
 
@@ -344,9 +346,27 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
   // Accepting fills blanks only.
   const item = (await itemOf(a)).id;
   await call('/items/details', { itemIds: [item], set: { color: 'Black' } });
-  await call('/items/details', { itemIds: [item], set: shirt, onlyBlank: true });
+  await call('/items/details', { itemIds: [item], set: seen, onlyBlank: true });
   expect(await now(a)).toMatchObject({ ...shirt, color: 'Black' });
-  expect((await ask(a)).status).toBe(404);
+
+  // A label is read once it is marked as one, even on an item that already has a type. It never replaces what was entered.
+  const label = await upload({ itemId: item });
+  const toAsk = async () => (await itemOf(a) as unknown as { toAsk: string[] }).toAsk;
+  expect(await toAsk()).toEqual([]);
+  await call(`/photos/${label}/kind`, { kind: 'label' });
+  expect(await toAsk()).toEqual([label]);
+  const printed = { brand: 'Gap', size: 'M', material: '80% cotton, 20% polyester' };
+  expect(await (await ask(label)).json()).toEqual({ suggestion: { ...seen, ...printed } });
+  expect(await toAsk()).toEqual([]);
+  await call('/items/details', { itemIds: [item], set: { size: 'L' } });
+  await call('/items/details', { itemIds: [item], set: printed, onlyBlank: true });
+  expect(await now(a)).toMatchObject({ ...seen, color: 'Black', ...printed, size: 'L' });
+  expect((await ask(crypto.randomUUID())).status).toBe(404);
+  // Fit and sleeves go away when the type no longer has them.
+  await call('/items/details', { itemIds: [item], set: { type: 'Jacket' } });
+  expect(await now(a)).toMatchObject({ type: 'Jacket', fit: 'Boxy', sleeves: null });
+  await call('/items/details', { itemIds: [item], set: { type: 'Bag' } });
+  expect(await now(a)).toMatchObject({ type: 'Bag', fit: null, material: printed.material });
 
   const b = await upload();
   for (const [say, words] of [['credit', 'out of credit'], ['key', 'did not accept the key']]) {
@@ -361,7 +381,9 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
     expect(await (await ask(photo, picture(say))).json(), say).toEqual({ suggestion: blank });
     expect(await now(photo)).toMatchObject({ ...blank, suggestion: blank });
   }
-  for (const image of ['', 'aGVsbG8=', `/9j/${'A'.repeat(800_000)}`]) expect((await ask(b, image)).status).toBe(400);
+  const odd = await upload();
+  expect(await (await ask(odd, picture('odd'))).json()).toEqual({ suggestion: { ...blank, type: 'Jeans' } });
+  for (const image of ['', 'aGVsbG8=', `/9j/${'A'.repeat(1_600_000)}`]) expect((await ask(b, image)).status).toBe(400);
   // Deleting a photo with a suggestion still works.
   expect((await call('/delete', { photoIds: [a] })).status).toBe(200);
 }, 60_000);

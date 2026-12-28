@@ -76,7 +76,7 @@ export async function openBackup(file: Blob) {
   let closet: Backup;
   try { closet = JSON.parse(text); } catch { throw new Error('This file is not a Worn backup'); }
   if (closet?.app !== 'Worn' || !Array.isArray(closet.items)) throw new Error('This file is not a Worn backup');
-  if (closet.version !== 1 && closet.version !== 2) throw new Error('This backup was made by a newer version of the app');
+  if (![1, 2, 3].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
   return { closet, read };
 }
 

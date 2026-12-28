@@ -76,8 +76,8 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   await page.locator('input[accept="image/*"]').setInputFiles(pictures.map((b, i) => ({ name: `${i}.png`, mimeType: 'image/png', buffer: Buffer.from(b, 'base64') })));
   await expect(page.getByText('8 of 8 photos uploaded')).toBeVisible({ timeout: 40_000 });
   const ids = (await dev.saved()).items.map((i) => i.id);
-  await dev.post('/items/details', { itemIds: [ids[0]], set: { name: "Dad's “old” jacket, café 🧥", type: 'Jacket', color: 'Brown', pattern: 'Plaid', brand: 'Gap', size: 'M', material: '100% wool' } });
-  await dev.post('/items/details', { itemIds: [ids[1], ids[2]], set: { type: 'Shirt' } });
+  await dev.post('/items/details', { itemIds: [ids[0]], set: { name: "Dad's “old” jacket, café 🧥", type: 'Jacket', fit: 'Boxy', color: 'Brown', pattern: 'Plaid', brand: 'Gap', size: 'M', material: '100% wool' } });
+  await dev.post('/items/details', { itemIds: [ids[1], ids[2]], set: { type: 'Shirt', sleeves: 'Long sleeve' } });
   await dev.post('/items/group', { itemIds: ids.slice(0, 3) });
   await dev.post('/items/archive', { itemIds: [ids[3]], archived: true });
   const grouped = (await dev.saved()).items.find((i) => i.id === ids[0])!;

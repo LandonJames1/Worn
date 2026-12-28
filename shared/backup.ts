@@ -7,5 +7,5 @@ export type BackupPhoto = {
   cutout: boolean; replaces: string | null; createdAt: string;
 };
 export type BackupItem = Details & { id: string; mainPhotoId: string; createdAt: string; archivedAt: string | null; photos: BackupPhoto[] };
-// Version 1 was made before outfits and trips existed.
-export type Backup = { app: 'Worn'; version: 1 | 2; savedAt: string; items: BackupItem[] } & Partial<Plans>;
+// Version 1 was made before outfits and trips existed, and version 2 before fit and sleeves.
+export type Backup = { app: 'Worn'; version: 1 | 2 | 3; savedAt: string; items: BackupItem[] } & Partial<Plans>;

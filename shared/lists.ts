@@ -16,11 +16,33 @@ export const COLORS: Readonly<Record<string, string>> = {
 };
 export const PATTERNS: readonly string[] = ['Solid', 'Striped', 'Plaid', 'Graphic', 'Other'];
 
-export const FIELDS = ['name', 'type', 'color', 'pattern', 'brand', 'size', 'material'] as const;
+export const FITS: readonly string[] = ['Tight', 'Skinny', 'Slim', 'Regular', 'Straight', 'Relaxed', 'Boxy', 'Baggy', 'Wide leg', 'Flared'];
+export const SLEEVES: readonly string[] = ['Sleeveless', 'Short sleeve', 'Long sleeve'];
+const TOP_FITS = ['Tight', 'Slim', 'Regular', 'Relaxed', 'Boxy', 'Baggy'];
+const BOTTOM_FITS = ['Skinny', 'Slim', 'Straight', 'Relaxed', 'Baggy', 'Wide leg', 'Flared'];
+
+export const FIELDS = ['name', 'type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size', 'material'] as const;
 export type Field = (typeof FIELDS)[number];
 export type Details = Record<Field, string | null>;
-export const CHOICES: Partial<Record<Field, readonly string[]>> = { type: TYPES, color: Object.keys(COLORS), pattern: PATTERNS };
-// What Claude may suggest from a photo. Never material: that comes only from a label or the owner.
-export const SUGGESTED = ['type', 'color', 'pattern'] as const;
+export const CHOICES: Partial<Record<Field, readonly string[]>> = { type: TYPES, fit: FITS, sleeves: SLEEVES, color: Object.keys(COLORS), pattern: PATTERNS };
+
+export const groupOfType = (type: string | null | undefined) =>
+  (Object.keys(GROUPS) as Group[]).find((g) => (GROUPS[g] as readonly string[]).includes(type ?? ''));
+// Fit and sleeves depend on the type. An empty list means the field does not apply, such as the fit of a bag.
+export function choicesFor(field: 'fit' | 'sleeves', type: string | null | undefined): readonly string[] {
+  const group = groupOfType(type);
+  if (field === 'sleeves') return group === 'Tops' ? SLEEVES : [];
+  return group === 'Bottoms' ? BOTTOM_FITS : group === 'Tops' || group === 'Layers' ? TOP_FITS : [];
+}
+export const applies = (field: Field, type: string | null | undefined) => (field !== 'fit' && field !== 'sleeves') || choicesFor(field, type).length > 0;
+// Until a type is known, any fit could still be right.
+export const suits = (field: Field, value: string, type: string | null | undefined) =>
+  (field !== 'fit' && field !== 'sleeves') || !type || choicesFor(field, type).includes(value);
+
+// What Claude may suggest. From a garment, only what can be seen. From a label, only what is printed on it.
+export const FROM_GARMENT = ['type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'material'] as const;
+export const FROM_LABEL = ['brand', 'size', 'material'] as const;
+export const VISIBLE_MATERIALS: readonly string[] = ['Denim', 'Leather', 'Corduroy', 'Knit'];
+export const SUGGESTED = ['type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size', 'material'] as const;
 export type Suggestion = Record<(typeof SUGGESTED)[number], string | null>;
 export const TEXT_LIMIT = 80;

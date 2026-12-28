@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { COLORS, FIELDS, GROUPS, PATTERNS, TEXT_LIMIT } from '../../shared/lists';
+import { COLORS, FIELDS, GROUPS, PATTERNS, TEXT_LIMIT, choicesFor, suits } from '../../shared/lists';
 import type { Details, Field } from '../../shared/lists';
 import { api } from './api';
 import type { Item } from './api';
 import { inWords, suggestedFor } from './suggest';
 import { Sheet, Swatch, message, plural } from './ui';
 
-export const LABEL: Record<Field, string> = { name: 'Name', type: 'Type', color: 'Color', pattern: 'Pattern', brand: 'Brand', size: 'Size', material: 'Material' };
+export const LABEL: Record<Field, string> = { name: 'Name', type: 'Type', fit: 'Fit', sleeves: 'Sleeves', color: 'Color', pattern: 'Pattern', brand: 'Brand', size: 'Size', material: 'Material' };
 
 // Edits one item or many. Only the fields you touch are changed.
 export function DetailsSheet({ items, close, saved }: { items: Item[]; close: () => void; saved: (count: number) => Promise<void> }) {
@@ -15,7 +15,12 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
   const [error, setError] = useState('');
   const mixed = (f: Field) => !(f in set) && new Set(items.map((i) => i[f])).size > 1;
   const value = (f: Field) => (f in set ? set[f] ?? null : mixed(f) ? null : items[0][f]);
-  const change = (f: Field, v: string | null) => setSet((s) => ({ ...s, [f]: v }));
+  const typeIn = (s: Partial<Details>, i: Item) => ('type' in s ? s.type : i.type);
+  // A fit chosen for a shirt is dropped if the type is then changed to jeans.
+  const tidy = (s: Partial<Details>) => Object.fromEntries(Object.entries(s).filter(([f, v]) => !v || items.every((i) => suits(f as Field, v, typeIn(s, i)))));
+  const change = (f: Field, v: string | null) => setSet((s) => tidy({ ...s, [f]: v }));
+  // Only what makes sense for every item being edited.
+  const shared = (f: 'fit' | 'sleeves') => choicesFor(f, typeIn(set, items[0])).filter((v) => items.every((i) => choicesFor(f, typeIn(set, i)).includes(v)));
   const changed = FIELDS.filter((f) => f in set);
   // Offered only when Claude suggests the same for every item being edited.
   const offers = items.map(suggestedFor);
@@ -61,11 +66,12 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
       {error && <p role="alert">{error}</p>}
       {Object.keys(offer).length > 0 && (
         <div className="offer"><p><span>Claude suggests</span><b>{inWords(offer)}</b></p>
-          <button onClick={() => setSet((s) => ({ ...offer, ...s }))}>Use</button></div>
+          <button onClick={() => setSet((s) => tidy({ ...offer, ...s }))}>Use</button></div>
       )}
       {items.length === 1 && text('name', "Optional, like Dad's old jacket")}
       {heading('type')}
       {Object.entries(GROUPS).map(([group, types]) => <div key={group}>{choices('type', types)}</div>)}
+      {(['fit', 'sleeves'] as const).map((f) => shared(f).length > 0 && <div key={f}>{heading(f)}{choices(f, shared(f))}</div>)}
       {heading('color')}{choices('color', Object.keys(COLORS), true)}
       {heading('pattern')}{choices('pattern', PATTERNS)}
       <p className="hint">Everything below is optional.</p>

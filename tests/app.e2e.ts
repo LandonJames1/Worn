@@ -164,11 +164,12 @@ for (const scheme of ['light', 'dark'] as const) {
 }
 
 test('Claude suggests details, and nothing is saved until accepted', async ({ browser, request }) => {
+  test.setTimeout(90_000);
   // The service worker would answer before the made-up errors below could.
   const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
   const headers = { authorization: `Bearer ${token}` };
-  const saved = async () => ((await (await request.get(`${api}/items`, { headers })).json()).items as { type: string | null; color: string | null; pattern: string | null }[])
-    .map((i) => [i.type, i.color, i.pattern].join());
+  const saved = async () => ((await (await request.get(`${api}/items`, { headers })).json()).items as { type: string | null; fit: string | null; color: string | null; pattern: string | null }[])
+    .map((i) => [i.type, i.fit, i.color, i.pattern].join());
   // Out of credit at first: the photos still arrive, and the app says why there are no suggestions. It does not keep trying.
   let asked = 0;
   let broken = true;
@@ -188,11 +189,11 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
 
   broken = false;
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText('Navy shirt, striped?')).toHaveCount(5);
+  await expect(page.getByText('Navy boxy shirt, short sleeve, striped?')).toHaveCount(5);
   await expect(page.getByText('out of credit')).toHaveCount(0);
   await expect(page.getByText('Claude is looking')).toHaveCount(0);
   await page.screenshot({ path: 'test-results/suggest-review.png' });
-  expect(await saved()).toEqual(Array(5).fill(',,'));
+  expect(await saved()).toEqual(Array(5).fill(',,,'));
   // Claude gets a small whole copy, with the clothing on plain gray.
   expect(sent).toHaveLength(5);
   const copy = await page.evaluate(async (b64) => {
@@ -215,10 +216,10 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   await page.screenshot({ path: 'test-results/suggest-picked.png' });
   await page.getByRole('button', { name: 'Accept (2)' }).click();
   await expect(tiles(page)).toHaveCount(3);
-  expect((await saved()).sort()).toEqual([',,', ',,', ',,', 'Shirt,Navy,Striped', 'Shirt,Navy,Striped']);
+  expect((await saved()).sort()).toEqual([',,,', ',,,', ',,,', 'Shirt,Boxy,Navy,Striped', 'Shirt,Boxy,Navy,Striped']);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(tiles(page)).toHaveCount(5);
-  expect(await saved()).toEqual(Array(5).fill(',,'));
+  expect(await saved()).toEqual(Array(5).fill(',,,'));
 
   // Use a suggestion as a starting point, and correct part of it.
   await tiles(page).nth(0).click();
@@ -230,13 +231,54 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   await sheet.getByRole('button', { name: 'Use', exact: true }).click();
   await sheet.getByRole('button', { name: 'Save' }).click();
   await expect(tiles(page)).toHaveCount(4);
-  expect(await saved()).toContain('Shirt,Black,Striped');
+  expect(await saved()).toContain('Shirt,Boxy,Black,Striped');
+
+  // Fit and sleeves follow the type, and disappear where they make no sense.
+  await tiles(page).nth(0).click();
+  await page.getByRole('button', { name: 'Details (1)' }).click();
+  await expect(sheet.getByRole('group', { name: 'Fit' })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Jeans', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Wide leg' }).click();
+  await expect(sheet.getByRole('group', { name: 'Sleeves' })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'T-shirt' }).click();
+  await expect(sheet.getByRole('button', { name: 'Wide leg' })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Baggy' }).click();
+  await sheet.getByRole('button', { name: 'Long sleeve' }).click();
+  await sheet.getByRole('button', { name: 'Long sleeve' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/suggest-fit.png' });
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(tiles(page)).toHaveCount(3);
+  expect(await saved()).toContain('T-shirt,Baggy,,');
+
+  // Find it by fit, then add a label to it. Claude reads the label at a larger size.
+  await tab(page, /Closet/).click();
+  await page.getByRole('button', { name: 'Filter' }).click();
+  await sheet.getByRole('button', { name: /^Baggy/ }).click();
+  await sheet.getByRole('button', { name: 'Show 1 item' }).click();
+  await expect(tiles(page)).toHaveCount(1);
+  await tiles(page).click();
+  const chooser = page.waitForEvent('filechooser');
+  await photoAction(page, 'Add photos');
+  await (await chooser).setFiles((await photos(page, 1)).map((p) => ({ ...p, name: 'label.jpg' })));
+  await expect(page.getByText('1 photo added')).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Photo 2' }).click();
+  const read = sent.length;
+  await photoAction(page, 'This is a label');
+  await expect(page.getByText('80% cotton, 20% polyester, Gap, size M')).toBeVisible();
+  expect(sent).toHaveLength(read + 1);
+  expect(await page.evaluate(async (b64) => { const i = new Image(); i.src = `data:image/jpeg;base64,${b64}`; await i.decode(); return i.height; }, sent[read])).toBe(1400);
+  await page.screenshot({ path: 'test-results/suggest-label.png' });
+  await page.getByRole('button', { name: 'Accept' }).click();
+  await expect(page.locator('dd', { hasText: '80% cotton, 20% polyester' })).toBeVisible();
+  await expect(page.getByText('Claude suggests')).toHaveCount(0);
+  await tab(page, /Closet/).click();
+  await page.getByRole('link', { name: 'to review' }).click();
 
   // Coming back later does not pay again.
   const before = asked;
   await page.reload();
-  await expect(tiles(page)).toHaveCount(4);
-  await expect(page.getByText('Navy shirt, striped?')).toHaveCount(4);
+  await expect(tiles(page)).toHaveCount(3);
+  await expect(page.getByText('Navy boxy shirt, short sleeve, striped?')).toHaveCount(3);
   await tab(page, 'Settings').click();
   await expect(page.getByText('of the $5 monthly limit used')).toBeVisible();
   await page.getByText('monthly limit used').scrollIntoViewIfNeeded();
