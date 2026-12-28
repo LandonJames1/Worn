@@ -1,79 +1,56 @@
 import { api, saveThumb } from './api';
+import { prepare } from './cutout';
 
 const AT_ONCE = 3;
-const FULL_SIDE = 2048;
-const THUMB_SIDE = 480;
+export type Upload = { key: string; file: File; status: 'waiting' | 'working' | 'done' | 'already' | 'failed'; error?: string };
 
-export type Upload = { id: string; file: File; status: 'waiting' | 'working' | 'done' | 'failed'; error?: string };
-
-export function fit(width: number, height: number, side: number) {
-  const scale = Math.min(1, side / Math.max(width, height));
-  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+// The same file always gets the same id, so adding a photo again does not make a copy.
+async function photoId(file: File) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())).slice(0, 16);
+  hash[6] = (hash[6] & 0x0f) | 0x80;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
-async function toJpeg(img: HTMLImageElement, side: number, quality: number) {
-  const size = fit(img.naturalWidth, img.naturalHeight, side);
-  const canvas = document.createElement('canvas');
-  canvas.width = size.width;
-  canvas.height = size.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('This photo could not be prepared');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, size.width, size.height);
-  ctx.drawImage(img, 0, 0, size.width, size.height);
-  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', quality));
-  canvas.width = canvas.height = 0; // iPhones only free canvas memory when it is emptied
-  if (!blob) throw new Error('This photo could not be prepared');
-  return { blob, ...size };
-}
-
-async function prepare(file: File) {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode().catch(() => { throw new Error('This file could not be opened as a photo'); });
-    return { full: await toJpeg(img, FULL_SIDE, 0.85), thumb: await toJpeg(img, THUMB_SIDE, 0.75) };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-// Large photos are resized one at a time so the phone does not run out of memory.
+// Large photos are prepared one at a time so the phone does not run out of memory.
 let queue: Promise<unknown> = Promise.resolve();
-function prepareInTurn(file: File) {
-  const next = queue.then(() => prepare(file));
+function inTurn<T>(work: () => Promise<T>) {
+  const next = queue.then(work);
   queue = next.catch(() => {});
   return next;
 }
 
-async function put(url: string, blob: Blob) {
-  const res = await fetch(url, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: blob })
+async function put(url: string | null, blob: Blob | null) {
+  if (!url || !blob) return;
+  const res = await fetch(url, { method: 'PUT', headers: { 'content-type': blob.type }, body: blob })
     .catch(() => { throw new Error('Connection lost during upload'); });
   if (!res.ok) throw new Error(`Upload failed (${res.status})`);
 }
 
-async function uploadOne(u: Upload) {
-  const { full, thumb } = await prepareInTurn(u.file);
-  const start = await api<{ done: boolean; fullUrl: string; thumbUrl: string }>(
-    '/uploads', { id: u.id, width: full.width, height: full.height });
-  if (!start.done) {
-    await Promise.all([put(start.fullUrl, full.blob), put(start.thumbUrl, thumb.blob)]);
-    await api(`/uploads/${u.id}/complete`, {});
-  }
-  await saveThumb(u.id, thumb.blob);
+type Links = { done: boolean; fullUrl: string; thumbUrl: string; maskUrl: string | null; thumbMaskUrl: string | null };
+
+async function uploadOne(u: Upload): Promise<'done' | 'already'> {
+  const { id, photo } = await inTurn(async () => ({ id: await photoId(u.file), photo: await prepare(u.file) }));
+  const links = await api<Links>('/uploads', { id, width: photo.width, height: photo.height, cutout: !!photo.full.mask });
+  if (links.done) return 'already';
+  await Promise.all([
+    put(links.fullUrl, photo.full.color), put(links.maskUrl, photo.full.mask),
+    put(links.thumbUrl, photo.thumb.color), put(links.thumbMaskUrl, photo.thumb.mask),
+  ]);
+  await api(`/uploads/${id}/complete`, {});
+  await saveThumb(id, photo.thumb);
+  return 'done';
 }
 
-export async function runUploads(list: Upload[], update: (id: string, change: Partial<Upload>) => void) {
+export async function runUploads(list: Upload[], update: (key: string, change: Partial<Upload>) => void) {
   const todo = [...list];
   const worker = async () => {
     for (let u = todo.shift(); u; u = todo.shift()) {
-      update(u.id, { status: 'working', error: undefined });
+      update(u.key, { status: 'working', error: undefined });
       try {
-        await uploadOne(u);
-        update(u.id, { status: 'done' });
+        update(u.key, { status: await uploadOne(u) });
       } catch (e) {
-        update(u.id, { status: 'failed', error: e instanceof Error ? e.message : 'Upload failed' });
+        update(u.key, { status: 'failed', error: e instanceof Error ? e.message : 'Upload failed' });
       }
     }
   };

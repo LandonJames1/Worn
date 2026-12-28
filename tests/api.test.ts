@@ -14,7 +14,7 @@ const call = (path: string, body?: unknown, t = token, origin = SITE) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
-const put = (url: string) => fetch(url, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: jpeg });
+const put = (url: string, type = 'image/jpeg') => fetch(url, { method: 'PUT', headers: { 'content-type': type }, body: jpeg });
 
 async function upload() {
   const id = crypto.randomUUID();
@@ -24,7 +24,7 @@ async function upload() {
   expect((await call(`/uploads/${id}/complete`, {})).status).toBe(200);
   return id;
 }
-type Items = { items: { id: string; mainPhotoId: string; photos: { id: string; thumbUrl: string }[] }[] };
+type Items = { items: { id: string; type: string | null; color: string | null; brand: string | null; mainPhotoId: string; photos: { id: string; thumbUrl: string; thumbMaskUrl: string | null }[] }[] };
 const items = async () => (await (await call('/items')).json() as Items).items;
 const itemOf = async (photo: string) => (await items()).find((i) => i.photos.some((p) => p.id === photo))!;
 
@@ -55,7 +55,8 @@ test('every private address refuses callers without a valid session', async () =
   const id = crypto.randomUUID();
   const calls: [string, unknown?][] = [
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
-    ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/unknown'],
+    ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
+    [`/photos/${id}/main`, {}], [`/groupings/${id}/undo`, {}], ['/unknown'],
   ];
   for (const [path, body] of calls) {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -138,9 +139,74 @@ test('deleting removes the photo files, and the item once it is empty', async ()
   expect((await call('/delete', {})).status).toBe(400);
 }, 30_000);
 
+test('a cutout stores its shape, needs every file, and deletes them all', async () => {
+  const id = crypto.randomUUID();
+  const links = await (await call('/uploads', { id, width: 10, height: 10, cutout: true })).json() as Record<string, string>;
+  await put(links.fullUrl);
+  await put(links.thumbUrl);
+  await put(links.thumbMaskUrl, 'image/png');
+  expect((await call(`/uploads/${id}/complete`, {})).status).toBe(409);
+  expect((await put(links.maskUrl, 'image/png')).status).toBe(200);
+  expect((await call(`/uploads/${id}/complete`, {})).status).toBe(200);
+  const urls = Object.values(await (await call(`/photos/${id}/url`)).json() as Record<string, string>);
+  expect(urls).toHaveLength(4);
+  expect(await Promise.all(urls.map(async (u) => (await fetch(u)).status))).toEqual([200, 200, 200, 200]);
+  expect([401, 403]).toContain((await fetch(urls[1].split('?')[0])).status);
+  await call('/delete', { photoIds: [id] });
+  expect(await Promise.all(urls.map(async (u) => (await fetch(u)).status))).toEqual([404, 404, 404, 404]);
+}, 30_000);
+
+test('details change only what is sent, and only to allowed values', async () => {
+  const [a, b] = [await itemOf(await upload()), await itemOf(await upload())];
+  const set = (itemIds: string[], values: unknown) => call('/items/details', { itemIds, set: values });
+  expect((await set([a.id], { brand: '  Gap ', color: 'White' })).status).toBe(200);
+  expect((await set([a.id, b.id], { type: 'T-shirt' })).status).toBe(200);
+  const [x, y] = [await itemOf(a.photos[0].id), await itemOf(b.photos[0].id)];
+  expect([x.type, x.color, x.brand]).toEqual(['T-shirt', 'White', 'Gap']);
+  expect([y.type, y.color, y.brand]).toEqual(['T-shirt', null, null]);
+  await set([a.id], { brand: '' });
+  expect((await itemOf(a.photos[0].id)).brand).toBeNull();
+  for (const bad of [{ type: 'Spaceship' }, { color: 5 }, { brand: 'x'.repeat(81) }, { id: a.id }, {}]) expect((await set([a.id], bad)).status).toBe(400);
+}, 30_000);
+
+test('grouping fills blanks without replacing details, and undo restores everything', async () => {
+  const [pa, pb] = [await upload(), await upload()];
+  const [a, b] = [await itemOf(pa), await itemOf(pb)];
+  await call('/items/details', { itemIds: [a.id], set: { color: 'White' } });
+  await call('/items/details', { itemIds: [b.id], set: { color: 'Black', type: 'Shirt' } });
+  const { undoId } = await (await call('/items/group', { itemIds: [a.id, b.id] })).json() as { undoId: string };
+  let one = await itemOf(pb);
+  expect([one.id, one.color, one.type]).toEqual([a.id, 'White', 'Shirt']);
+  await call(`/photos/${pb}/main`, {});
+  expect((await itemOf(pb)).mainPhotoId).toBe(pb);
+  expect((await call(`/groupings/${undoId}/undo`, {})).status).toBe(200);
+  one = await itemOf(pa);
+  const two = await itemOf(pb);
+  expect([one.id, one.color, one.type, one.mainPhotoId, one.photos.length]).toEqual([a.id, 'White', null, pa, 1]);
+  expect([two.id, two.color, two.type, two.mainPhotoId, two.photos.length]).toEqual([b.id, 'Black', 'Shirt', pb, 1]);
+  expect((await call(`/groupings/${undoId}/undo`, {})).status).toBe(409);
+}, 30_000);
+
+test('undo is refused once a photo has been split out', async () => {
+  const [pa, pb] = [await upload(), await upload()];
+  const ids = [(await itemOf(pa)).id, (await itemOf(pb)).id];
+  const { undoId } = await (await call('/items/group', { itemIds: ids })).json() as { undoId: string };
+  await call(`/photos/${pb}/split`, {});
+  expect((await call(`/groupings/${undoId}/undo`, {})).status).toBe(409);
+  expect((await itemOf(pa)).photos).toHaveLength(1);
+  expect((await itemOf(pb)).photos).toHaveLength(1);
+}, 30_000);
+
 test('signing out ends the session', async () => {
   const { token: t } = await (await call('/sign-in', { email, password }, '')).json() as { token: string };
   expect((await call('/items', undefined, t)).status).toBe(200);
   await call('/sign-out', {}, t);
   expect((await call('/items', undefined, t)).status).toBe(401);
 });
+
+// Keep this last: it uses up the sign-ins Neon allows for the next few seconds.
+test('many correct sign-ins in a row are never called a wrong password', async () => {
+  const all = await Promise.all(Array.from({ length: 9 }, () => call('/sign-in', { email, password }, '').then((r) => r.status)));
+  expect(all.filter((x) => x !== 200 && x !== 429)).toEqual([]);
+  expect(all).toContain(429);
+}, 30_000);

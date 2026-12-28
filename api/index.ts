@@ -5,6 +5,8 @@ import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { CHOICES, FIELDS, TEXT_LIMIT } from '../shared/lists';
+import type { Field } from '../shared/lists';
 
 const BUCKET = 'photos';
 const UPLOAD_LINK_SECONDS = 10 * 60;
@@ -34,7 +36,7 @@ const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v
 const viewUrl = (key: string) =>
   getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: key }), { expiresIn: VIEW_LINK_SECONDS });
 const putUrl = (key: string) =>
-  getSignedUrl(s3, new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: 'image/jpeg' }), {
+  getSignedUrl(s3, new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: key.endsWith('.png') ? 'image/png' : 'image/jpeg' }), {
     expiresIn: UPLOAD_LINK_SECONDS,
   });
 
@@ -101,6 +103,8 @@ app.post('/sign-in', async (c) => {
     body: JSON.stringify({ email, password }),
   });
   if (res.status >= 500) return fail(c, 502, 'Sign-in is not responding. Try again.');
+  // Neon pauses sign-ins for a few seconds after several in a row. That says nothing about the password.
+  if (res.status === 429) return fail(c, 429, 'Too many sign-ins at once. Wait 10 seconds and try again.');
   const data = res.ok ? ((await res.json()) as { user?: { id?: string } }) : null;
   const { rows: [owner] } = await pool.query('select user_id from app_owner');
   if (!data?.user?.id || !owner || data.user.id !== owner.user_id) {
@@ -142,16 +146,20 @@ app.post('/sign-out', async (c) => {
 
 app.get('/items', async (c) => {
   const { rows } = await pool.query(
-    `select i.id, i.type, i.main_photo_id as "mainPhotoId",
-            json_agg(json_build_object('id', p.id, 'thumbKey', p.thumb_key) order by p.created_at, p.id) as photos
+    `select i.id, i.type, i.color, i.pattern, i.brand, i.size, i.material, i.main_photo_id as "mainPhotoId",
+            json_agg(json_build_object('id', p.id, 'width', p.width, 'height', p.height, 'thumb', p.thumb_key, 'mask', p.thumb_mask_key)
+                     order by p.created_at, p.id) as photos
        from items i join photos p on p.item_id = i.id and p.uploaded_at is not null
       where i.archived_at is null and i.merged_into is null
       group by i.id order by i.created_at desc, i.id`);
   const { rows: [u] } = await pool.query(
-    'select coalesce(sum(full_bytes::bigint + thumb_bytes), 0)::float8 as used from photos where uploaded_at is not null');
+    `select coalesce(sum(full_bytes::bigint + thumb_bytes + mask_bytes + thumb_mask_bytes), 0)::float8 as used
+       from photos where uploaded_at is not null`);
+  type Row = { id: string; width: number | null; height: number | null; thumb: string; mask: string | null };
   for (const item of rows) {
-    item.photos = await Promise.all(
-      item.photos.map(async (p: { id: string; thumbKey: string }) => ({ id: p.id, thumbUrl: await viewUrl(p.thumbKey) })));
+    item.photos = await Promise.all(item.photos.map(async (p: Row) => ({
+      id: p.id, width: p.width, height: p.height, thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
+    })));
   }
   return c.json({ items: rows, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES } });
 });
@@ -159,64 +167,166 @@ app.get('/items', async (c) => {
 app.get('/photos/:id/url', async (c) => {
   const id = c.req.param('id');
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
-  const { rows: [p] } = await pool.query('select full_key from photos where id = $1 and uploaded_at is not null', [id]);
+  const { rows: [p] } = await pool.query(
+    'select full_key, mask_key, thumb_key, thumb_mask_key from photos where id = $1 and uploaded_at is not null', [id]);
   if (!p) return fail(c, 404, 'Photo not found');
-  return c.json({ url: await viewUrl(p.full_key) });
+  const link = async (key: string | null) => (key ? viewUrl(key) : null);
+  return c.json({
+    url: await link(p.full_key), maskUrl: await link(p.mask_key),
+    thumbUrl: await link(p.thumb_key), thumbMaskUrl: await link(p.thumb_mask_key),
+  });
 });
 
-// The phone picks the photo id, so retrying the same photo never creates a second copy.
+// The photo id comes from the photo's contents, so adding the same photo twice never creates a second copy.
 app.post('/uploads', async (c) => {
-  const { id, width, height } = await readBody(c);
+  const { id, width, height, cutout } = await readBody(c);
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
   const size = (n: unknown) => (Number.isInteger(n) && (n as number) > 0 && (n as number) <= 4096 ? n : null);
+  const key = (kind: string, on: boolean) => (on ? `${kind}/${id}.png` : null);
   await pool.query(
-    `insert into photos (id, full_key, thumb_key, width, height) values ($1, $2, $3, $4, $5) on conflict (id) do nothing`,
-    [id, `full/${id}.jpg`, `thumb/${id}.jpg`, size(width), size(height)]);
-  const { rows: [p] } = await pool.query('select full_key, thumb_key, uploaded_at from photos where id = $1', [id]);
+    `insert into photos (id, full_key, thumb_key, mask_key, thumb_mask_key, width, height)
+     values ($1, $2, $3, $4, $5, $6, $7)
+     on conflict (id) do update set mask_key = excluded.mask_key, thumb_mask_key = excluded.thumb_mask_key,
+       width = excluded.width, height = excluded.height
+     where photos.uploaded_at is null`,
+    [id, `full/${id}.jpg`, `thumb/${id}.jpg`, key('mask', cutout === true), key('thumb-mask', cutout === true), size(width), size(height)]);
+  const { rows: [p] } = await pool.query(
+    'select full_key, thumb_key, mask_key, thumb_mask_key, uploaded_at from photos where id = $1', [id]);
   if (p.uploaded_at) return c.json({ done: true });
-  return c.json({ done: false, fullUrl: await putUrl(p.full_key), thumbUrl: await putUrl(p.thumb_key) });
+  const link = async (k: string | null) => (k ? putUrl(k) : null);
+  return c.json({
+    done: false, fullUrl: await link(p.full_key), thumbUrl: await link(p.thumb_key),
+    maskUrl: await link(p.mask_key), thumbMaskUrl: await link(p.thumb_mask_key),
+  });
 });
 
 app.post('/uploads/:id/complete', async (c) => {
   const id = c.req.param('id');
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
-  const { rows: [p] } = await pool.query('select full_key, thumb_key from photos where id = $1', [id]);
+  const { rows: [p] } = await pool.query('select full_key, thumb_key, mask_key, thumb_mask_key from photos where id = $1', [id]);
   if (!p) return fail(c, 404, 'Photo not found');
-  const head = (key: string) => s3.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key })).catch((e) => {
-    if (e?.$metadata?.httpStatusCode === 404) return null;
-    throw e;
-  });
-  const [full, thumb] = await Promise.all([head(p.full_key), head(p.thumb_key)]);
-  if (!full?.ContentLength || !thumb?.ContentLength) return fail(c, 409, 'The photo did not finish uploading');
-  if (full.ContentLength > MAX_FULL_BYTES || thumb.ContentLength > MAX_THUMB_BYTES) return fail(c, 400, 'Photo is too large');
+  // Size of a stored file. A file this photo does not need counts as 0. A missing one is null.
+  const size = async (key: string | null) => {
+    if (!key) return 0;
+    try {
+      return (await s3.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }))).ContentLength || null;
+    } catch (e) {
+      if ((e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404) return null;
+      throw e;
+    }
+  };
+  const [full, thumb, mask, thumbMask] = await Promise.all([p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key].map(size));
+  if (full === null || thumb === null || mask === null || thumbMask === null) return fail(c, 409, 'The photo did not finish uploading');
+  if (Math.max(full, mask) > MAX_FULL_BYTES || Math.max(thumb, thumbMask) > MAX_THUMB_BYTES) return fail(c, 400, 'Photo is too large');
   await transaction(async (db) => {
     const { rows: [row] } = await db.query('select uploaded_at from photos where id = $1 for update', [id]);
-    if (row.uploaded_at) return;
+    if (!row || row.uploaded_at) return;
     const itemId = randomUUID();
     await db.query('insert into items (id) values ($1)', [itemId]);
-    await db.query('update photos set item_id = $2, full_bytes = $3, thumb_bytes = $4, uploaded_at = now() where id = $1',
-      [id, itemId, full.ContentLength, thumb.ContentLength]);
+    await db.query(
+      `update photos set item_id = $2, full_bytes = $3, thumb_bytes = $4, mask_bytes = $5, thumb_mask_bytes = $6, uploaded_at = now()
+        where id = $1`, [id, itemId, full, thumb, mask, thumbMask]);
     await db.query('update items set main_photo_id = $2 where id = $1', [itemId, id]);
   });
   return c.json({ ok: true });
 });
 
-// "Same item": photos move to the first item. The emptied items are kept, marked as merged.
+// Changes only the fields that are sent. An empty value clears that field.
+app.post('/items/details', async (c) => {
+  const body = await readBody(c);
+  const ids = Array.isArray(body.itemIds) ? [...new Set(body.itemIds)] : [];
+  if (!ids.length || ids.length > 200 || !ids.every(isUuid)) return fail(c, 400, 'Pick at least one item');
+  const sent = body.set && typeof body.set === 'object' ? (body.set as Record<string, unknown>) : {};
+  const set: [Field, string | null][] = [];
+  for (const field of FIELDS) {
+    if (!(field in sent)) continue;
+    const raw = sent[field];
+    if (raw !== null && typeof raw !== 'string') return fail(c, 400, `Check the ${field}`);
+    const value = raw?.trim() || null;
+    const choices = CHOICES[field];
+    if (value && (choices ? !choices.includes(value) : value.length > TEXT_LIMIT)) return fail(c, 400, `Check the ${field}`);
+    set.push([field, value]);
+  }
+  if (!set.length) return fail(c, 400, 'Nothing to change');
+  // Field names come from the fixed list above, never from the request.
+  const { rowCount } = await pool.query(
+    `update items set ${set.map(([f], i) => `${f} = $${i + 2}`).join(', ')}, updated_at = now()
+      where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [ids, ...set.map(([, v]) => v)]);
+  return c.json({ changed: rowCount });
+});
+
+app.post('/photos/:id/main', async (c) => {
+  const id = c.req.param('id');
+  if (!isUuid(id)) return fail(c, 400, 'Bad photo');
+  const { rowCount } = await pool.query(
+    `update items set main_photo_id = $1, updated_at = now()
+      where id = (select item_id from photos where id = $1 and uploaded_at is not null)`, [id]);
+  return rowCount ? c.json({ ok: true }) : fail(c, 404, 'Photo not found');
+});
+
+// "Same item": photos move to the first item. Its blank details are filled from the others, never replaced.
+// The emptied items are kept and marked as merged, so this can be undone.
 app.post('/items/group', async (c) => {
   const { itemIds } = await readBody(c);
   const ids = Array.isArray(itemIds) ? [...new Set(itemIds)] : [];
-  if (ids.length < 2 || ids.length > 50 || !ids.every(isUuid)) return fail(c, 400, 'Pick at least two photos');
-  const ok = await transaction(async (db) => {
+  if (ids.length < 2 || ids.length > 50 || !ids.every(isUuid)) return fail(c, 400, 'Pick at least two items');
+  const groupingId = await transaction(async (db) => {
     const { rows } = await db.query(
-      'select id from items where id = any($1::uuid[]) and archived_at is null and merged_into is null order by id for update', [ids]);
-    if (rows.length !== ids.length) return false;
-    const [keep, ...rest] = ids;
-    await db.query('update photos set item_id = $1 where item_id = any($2::uuid[])', [keep, rest]);
-    await db.query('update items set merged_into = $1, main_photo_id = null, updated_at = now() where id = any($2::uuid[])', [keep, rest]);
-    await db.query('update items set updated_at = now() where id = $1', [keep]);
+      `select id, main_photo_id, type, color, pattern, brand, size, material from items
+        where id = any($1::uuid[]) and archived_at is null and merged_into is null order by id for update`, [ids]);
+    if (rows.length !== ids.length) return null;
+    const [keep, ...rest] = ids.map((id) => rows.find((r) => r.id === id));
+    const { rows: photos } = await db.query('select id, item_id from photos where item_id = any($1::uuid[])', [rest.map((r) => r.id)]);
+    const filled: Partial<Record<Field, string>> = {};
+    for (const f of FIELDS) {
+      const value = keep[f] ? null : rest.find((r) => r[f])?.[f];
+      if (value) filled[f] = value;
+    }
+    const names = Object.keys(filled) as Field[];
+    await db.query(
+      `update items set ${names.map((f, i) => `${f} = $${i + 2}, `).join('')}updated_at = now() where id = $1`,
+      [keep.id, ...names.map((f) => filled[f])]);
+    await db.query('update photos set item_id = $1 where item_id = any($2::uuid[])', [keep.id, rest.map((r) => r.id)]);
+    await db.query('update items set merged_into = $1, main_photo_id = null, updated_at = now() where id = any($2::uuid[])',
+      [keep.id, rest.map((r) => r.id)]);
+    const id = randomUUID();
+    const members = rest.map((r) => ({
+      itemId: r.id, mainPhotoId: r.main_photo_id, photoIds: photos.filter((p) => p.item_id === r.id).map((p) => p.id),
+    }));
+    await db.query('insert into groupings (id, keep_id, filled, members) values ($1, $2, $3, $4)',
+      [id, keep.id, JSON.stringify(filled), JSON.stringify(members)]);
+    return id;
+  });
+  return groupingId ? c.json({ id: ids[0], undoId: groupingId }) : fail(c, 409, 'Those items changed. Reload and try again.');
+});
+
+app.post('/groupings/:id/undo', async (c) => {
+  const id = c.req.param('id');
+  if (!isUuid(id)) return fail(c, 400, 'Nothing to undo');
+  const ok = await transaction(async (db) => {
+    const { rows: [g] } = await db.query('select keep_id, filled, members from groupings where id = $1 for update', [id]);
+    if (!g) return false;
+    const { rows: [keep] } = await db.query('select main_photo_id from items where id = $1 and merged_into is null for update', [g.keep_id]);
+    if (!keep) return false;
+    const members = g.members as { itemId: string; mainPhotoId: string; photoIds: string[] }[];
+    const moving = members.flatMap((m) => m.photoIds);
+    const { rows: here } = await db.query('select id from photos where item_id = $1 order by created_at, id', [g.keep_id]);
+    const present = new Set(here.map((p) => p.id));
+    const stays = here.filter((p) => !moving.includes(p.id));
+    // If photos were split out or deleted since, there is no longer one clear state to return to.
+    if (!moving.every((p) => present.has(p)) || !stays.length) return false;
+    for (const m of members) {
+      await db.query('update photos set item_id = $1 where id = any($2::uuid[])', [m.itemId, m.photoIds]);
+      await db.query('update items set merged_into = null, main_photo_id = $2, updated_at = now() where id = $1', [m.itemId, m.mainPhotoId]);
+    }
+    for (const f of FIELDS) {
+      if (g.filled[f]) await db.query(`update items set ${f} = null where id = $1 and ${f} = $2`, [g.keep_id, g.filled[f]]);
+    }
+    if (moving.includes(keep.main_photo_id)) await db.query('update items set main_photo_id = $2 where id = $1', [g.keep_id, stays[0].id]);
+    await db.query('delete from groupings where id = $1', [id]);
     return true;
   });
-  return ok ? c.json({ id: ids[0] }) : fail(c, 409, 'Those items changed. Reload and try again.');
+  return ok ? c.json({ ok: true }) : fail(c, 409, 'This can no longer be undone. Open the item and use Split out.');
 });
 
 app.post('/photos/:id/split', async (c) => {
@@ -252,7 +362,7 @@ app.post('/delete', async (c) => {
         order by id for update`, [itemIds, photoIds]);
     const touched = items.map((i) => i.id);
     const { rows: photos } = await db.query(
-      `select id, full_key, thumb_key from photos
+      `select id, full_key, thumb_key, mask_key, thumb_mask_key from photos
         where uploaded_at is not null and (item_id = any($1::uuid[]) or id = any($2::uuid[]))`, [itemIds, photoIds]);
     if (!photos.length) return [];
     const ids = photos.map((p) => p.id);
@@ -271,7 +381,7 @@ app.post('/delete', async (c) => {
          select m.id from items m join gone g on m.merged_into = g.id
        ) delete from items where id in (select id from gone)`, [touched]);
     // Files go last. If this fails, the database change is undone and deleting can be tried again.
-    const keys = photos.flatMap((p) => [p.full_key, p.thumb_key]).map((Key: string) => ({ Key }));
+    const keys = photos.flatMap((p) => [p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key]).filter(Boolean).map((Key: string) => ({ Key }));
     for (let i = 0; i < keys.length; i += 1000) {
       const res = await s3.send(new DeleteObjectsCommand({ Bucket: BUCKET, Delete: { Objects: keys.slice(i, i + 1000), Quiet: true } }));
       if (res.Errors?.length) throw new Error(`Could not delete ${res.Errors.length} photo files`);
