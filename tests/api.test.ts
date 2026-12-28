@@ -59,10 +59,10 @@ test('every private address refuses callers without a valid session', async () =
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
     ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/unknown'],
   ];
-  for (const [path, body] of calls) {
+  await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
     expect((await call(path, body, 'A'.repeat(43))).status, path).toBe(401);
-  }
+  }));
 });
 
 test('other websites are refused', async () => {
@@ -396,6 +396,7 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
   const pair = await Promise.all([upload(), upload()].map(async (p) => (await itemOf(await p)).id));
   expect((await call('/items/details', { itemIds: pair, set: { name: 'Rain Jacket' } })).status).toBe(400);
   expect((await call('/items/details', { itemIds: pair, set: { name: 'Rain Jacket' }, onlyBlank: true })).status).toBe(200);
+  expect((await call('/items/details', { itemIds: pair, set: { color: 'Camo, Maroon' } })).status).toBe(200);
   expect((await call('/items/details', { itemIds: pair, set: { name: null } })).status).toBe(200);
   for (const image of ['', 'aGVsbG8=', `/9j/${'A'.repeat(1_600_000)}`]) expect((await ask(b, image)).status).toBe(400);
   // Deleting a photo with a suggestion still works.

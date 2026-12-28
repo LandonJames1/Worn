@@ -266,6 +266,7 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   await page.getByRole('button', { name: 'Edit' }).click();
   await sheet.getByRole('button', { name: 'White', exact: true }).click();
   await sheet.getByRole('button', { name: 'Red', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Camo' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'test-results/colors.png' });
   await sheet.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('heading', { name: 'White and red T-shirt' })).toBeVisible();

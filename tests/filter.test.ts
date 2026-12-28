@@ -57,8 +57,9 @@ test('an item is found by any of its colors', () => {
   expect(matches(flag, { ...EVERYTHING, color: ['Green'] })).toBe(false);
   expect(matches(flag, { ...EVERYTHING, text: 'red navy' })).toBe(true);
   expect(options([flag], EVERYTHING, 'color').map((o) => o.value)).toEqual(['White', 'Navy', 'Red']);
-  expect(['Navy', 'Navy, White', 'Navy, White, Red', 'Navy, White, Red, Tan'].map(sayColors)).toEqual(['Navy', 'Navy and white', 'Navy, white, and red', 'Multicolor']);
-  expect([allowed('color', 'Navy, White'), allowed('color', 'Navy, Navy'), allowed('color', 'Navy, Mauve')]).toEqual([true, false, false]);
+  expect(['Navy', 'Navy, White', 'Navy, White, Red', 'Navy, White, Red, Tan'].map(sayColors)).toEqual(['Navy', 'Navy and white', 'Navy, white, and red', 'Navy, white, red, and tan']);
+  expect(sayColors('Camo, Black')).toBe('Camo and black');
+  expect([allowed('color', 'Navy, White'), allowed('color', 'Navy, Navy'), allowed('color', 'Navy, Mauve'), allowed('color', 'Multicolor')]).toEqual([true, false, false, false]);
 });
 test('choices show how many items each would give', () => {
   expect(options(items, EVERYTHING, 'brand')).toEqual([{ value: 'Gap', count: 2 }, { value: 'Hermès', count: 1 }, { value: "Levi's", count: 1 }]);

@@ -50,6 +50,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Photo size: photos up to 2560 pixels on the long side keep their exact dimensions. Larger ones are reduced to 2048. The app also keeps a small thumbnail. This saved copy is what "original" means in the app. The full file stays in my camera roll.
 - Photo files: a normal photo is saved as a JPEG. A cutout is saved as its colors (JPEG) plus its shape (PNG), combined on the phone.
 - An item can have several colors, up to 6, the main one first. Claude suggests all the main colors it sees, up to 4.
+- Camo is a color. Claude answers it instead of the colors within the camouflage. There is no "Multicolor": the main colors are picked instead.
 - Search works on every detail, including brands. It also finds items still waiting for review, and uses what Claude suggested until something else is entered.
 - Fit and sleeves are separate from type, so a boxy short sleeve button-down is Shirt, Boxy, Short sleeve. Fit is for tops, layers, and bottoms, with different choices for bottoms. Sleeves are for tops. Both are optional and hidden where they do not apply.
 - Type, fit, sleeves, color, and pattern are picked from the lists in `shared/lists.ts`. Brand, size, and material are typed.

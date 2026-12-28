@@ -20,7 +20,7 @@ const GARMENT = `You label photos for a personal wardrobe app. Describe the one 
 The plain background is not part of it. If someone is wearing it, ignore them and their other clothes.
 fit is the cut of the piece, judged from its shape. Boxy is wide, straight, and short. Baggy is oversized all over. Tight, Regular, and Boxy are only for tops and layers. Skinny, Straight, Wide leg, and Flared are only for jeans, pants, and shorts.
 sleeves is only for tops.
-color lists every main color of the piece, the largest area first, up to 4. Include a color if someone describing the piece would mention it, such as white stripes, contrast sleeves, or the colors of a large graphic. Leave out small logos, tags, buttons, zippers, stitching, and shadows. A plain piece has one color. Use Multicolor alone only when there are more than 4.
+color lists every main color of the piece, the largest area first, up to 4. Include a color if someone describing the piece would mention it, such as white stripes, contrast sleeves, or the colors of a large graphic. Leave out small logos, tags, buttons, zippers, stitching, and shadows. A plain piece has one color. For camouflage, answer Camo instead of the colors within it. If there are more than 4, give the 4 that stand out most.
 pattern is Graphic for a printed picture, large logo, or words, and Solid for plain fabric, even with a small logo.
 brand only counts if its name is readable or its logo is unmistakable in the photo. Never work it out from the style.
 material is your best judgment of the main fabric. Look closely at the weave or knit, texture, sheen, thickness, drape, wrinkles, seams, zippers, and trim, and consider what this kind of piece is usually made of. Name the fabric simply, such as Cotton jersey, Linen, Wool, Fleece, Nylon, Leather, or Denim. Add "water resistant" when the piece looks made for rain, for example a smooth coated or tightly woven shell, sealed or covered zippers, taped seams, or a storm flap: Nylon, water resistant. Never give percentages.
@@ -71,8 +71,7 @@ export async function suggestDetails(jpegBase64: string, kind: PhotoKind): Promi
   for (const f of ask.fields) {
     let raw = answer[f];
     if (f === 'color' && Array.isArray(raw)) {
-      const colors = [...new Set(raw)].filter((c) => CHOICES.color!.includes(c)).slice(0, 4);
-      raw = joinColors(colors.length > 1 ? colors.filter((c) => c !== 'Multicolor') : colors);
+      raw = joinColors([...new Set(raw)].filter((c) => CHOICES.color!.includes(c)).slice(0, 4));
     }
     const value = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
     const good = !/^(unsure|unknown|none|n\/a)?\.?$/i.test(value) && allowed(f, value);

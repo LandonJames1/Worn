@@ -11,8 +11,8 @@ export type Group = keyof typeof GROUPS;
 export const TYPES: readonly string[] = Object.values(GROUPS).flat();
 export const COLORS: Readonly<Record<string, string>> = {
   White: '#ffffff', Black: '#111111', Gray: '#8f9193', Navy: '#25304a', Blue: '#4f7fc0', Green: '#5f7350', Brown: '#7a5230',
-  Tan: '#c8ab80', Red: '#b3262e', Pink: '#e3a0b2', Purple: '#75559b', Orange: '#d97a2b', Yellow: '#e8c33f',
-  Multicolor: 'conic-gradient(#b3262e, #e8c33f, #5f7350, #4f7fc0, #75559b, #b3262e)',
+  Tan: '#c8ab80', Red: '#b3262e', Maroon: '#6b1f2c', Pink: '#e3a0b2', Purple: '#75559b', Orange: '#d97a2b', Yellow: '#e8c33f',
+  Camo: 'conic-gradient(from 40deg, #4b5320 0 22%, #a08c5b 0 38%, #2f3320 0 55%, #6b5a3a 0 72%, #4b5320 0 86%, #a08c5b 0)',
 };
 export const PATTERNS: readonly string[] = ['Solid', 'Striped', 'Plaid', 'Graphic', 'Other'];
 
@@ -37,11 +37,10 @@ export function allowed(field: Field, value: string) {
   const colors = splitColors(value);
   return colors.length <= MOST_COLORS && new Set(colors).size === colors.length && colors.every((c) => choices.includes(c));
 }
-// "Navy", "Navy and white", "Navy, white, and red". More than three is simply multicolor.
+// "Navy", "Navy and white", "Navy, white, and red".
 export function sayColors(color: string | null | undefined) {
   const all = splitColors(color).map((c, i) => (i ? c.toLowerCase() : c));
-  if (all.length > 3) return 'Multicolor';
-  return all.length === 3 ? `${all[0]}, ${all[1]}, and ${all[2]}` : all.join(' and ');
+  return all.length > 2 ? `${all.slice(0, -1).join(', ')}, and ${all.at(-1)}` : all.join(' and ');
 }
 
 export const groupOfType = (type: string | null | undefined) =>

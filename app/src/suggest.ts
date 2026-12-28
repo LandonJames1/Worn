@@ -20,7 +20,7 @@ export function suggestedFor(item: Item): Partial<Suggestion> {
     if (!now) return true;
     if (f === 'color') {
       const more = splitColors(next);
-      return more.length > 1 && (now === 'Multicolor' || (more.length > splitColors(now).length && splitColors(now).every((c) => more.includes(c))));
+      return more.length > splitColors(now).length && splitColors(now).every((c) => more.includes(c));
     }
     if (f === 'material') return /\d/.test(next) && !/\d/.test(now);
     return f === 'brand' && item.guess?.brand === now;
