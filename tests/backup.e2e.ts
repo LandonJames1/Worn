@@ -1,0 +1,141 @@
+import { createHash } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
+
+// Backs up the dev area through the app, restores it into a separate empty area, and compares everything.
+const DEV = process.env.VITE_API_URL!;
+const EMPTY = process.env.WORN_RESTORE_URL!;
+type Saved = { items: { id: string; name: string | null; photos: { id: string }[] }[] };
+
+async function helper(request: APIRequestContext, base: string) {
+  let token = '';
+  await expect.poll(async () => {
+    const res = await request.post(`${base}/sign-in`, { data: { email: process.env.WORN_EMAIL, password: process.env.WORN_PASSWORD } });
+    token = (await res.json()).token ?? '';
+    return res.status();
+  }, { timeout: 20_000, intervals: [3000] }).toBe(200);
+  const headers = { authorization: `Bearer ${token}` };
+  const get = async (path: string) => (await request.get(base + path, { headers })).json();
+  const post = async (path: string, data: unknown) => {
+    const res = await request.post(base + path, { headers, data });
+    expect(res.ok(), path).toBe(true);
+    return res.json();
+  };
+  const saved = async (): Promise<Saved> => ({ items: (await get('/export')).items });
+  return {
+    get, post, saved,
+    empty: async () => {
+      const { items } = await saved();
+      if (items.length) await post('/delete', { itemIds: items.map((i) => i.id) });
+      expect((await saved()).items).toHaveLength(0);
+    },
+    // A fingerprint of every stored file, so a single changed byte shows up.
+    files: async () => Object.fromEntries(await Promise.all((await saved()).items.flatMap((i) => i.photos).map(async ({ id }) => {
+      const links = Object.entries(await get(`/photos/${id}/url`) as Record<string, string | null>);
+      return [id, await Promise.all(links.map(async ([k, url]) => {
+        if (!url) return `${k} none`;
+        const res = await request.get(url);
+        expect(res.status()).toBe(200);
+        return `${k} ${res.headers()['content-type']} ${createHash('sha256').update(await res.body()).digest('hex')}`;
+      }))];
+    }))),
+  };
+}
+
+async function open(page: Page, base: string) {
+  // The same app, pointed at the other area.
+  if (base !== DEV) await page.route(`${DEV}/**`, (r) => r.continue({ url: r.request().url().replace(DEV, base) }));
+  await page.goto('');
+  await page.getByLabel('Email').fill(process.env.WORN_EMAIL!);
+  await page.getByLabel('Password').fill(process.env.WORN_PASSWORD!);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click();
+}
+
+test('a backup restores everything into an empty area, exactly', async ({ browser, request }, info) => {
+  test.setTimeout(100_000);
+  const [dev, copy] = await Promise.all([helper(request, DEV), helper(request, EMPTY)]);
+  await Promise.all([dev.empty(), copy.empty()]);
+
+  // A closet with some of everything.
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await open(page, DEV);
+  const pictures = await page.evaluate(() => Array.from({ length: 8 }, (_, i) => {
+    const c = document.createElement('canvas');
+    c.width = 900; c.height = 1200;
+    const x = c.getContext('2d')!;
+    if (i % 2) { x.fillStyle = `hsl(${i * 40} 60% 50%)`; x.fillRect(0, 0, 900, 1200); }
+    x.fillStyle = '#eee';
+    x.fillRect(200, 200 + i, 500, 700);
+    return c.toDataURL('image/png').split(',')[1];
+  }));
+  await page.locator('input[accept="image/*"]').setInputFiles(pictures.map((b, i) => ({ name: `${i}.png`, mimeType: 'image/png', buffer: Buffer.from(b, 'base64') })));
+  await expect(page.getByText('8 of 8 photos uploaded')).toBeVisible({ timeout: 40_000 });
+  const ids = (await dev.saved()).items.map((i) => i.id);
+  await dev.post('/items/details', { itemIds: [ids[0]], set: { name: "Dad's “old” jacket, café 🧥", type: 'Jacket', color: 'Brown', pattern: 'Plaid', brand: 'Gap', size: 'M', material: '100% wool' } });
+  await dev.post('/items/details', { itemIds: [ids[1], ids[2]], set: { type: 'Shirt' } });
+  await dev.post('/items/group', { itemIds: ids.slice(0, 3) });
+  await dev.post('/items/archive', { itemIds: [ids[3]], archived: true });
+  const grouped = (await dev.saved()).items.find((i) => i.id === ids[0])!;
+  await dev.post(`/photos/${grouped.photos[1].id}/main`, {});
+  await dev.post(`/photos/${grouped.photos[2].id}/kind`, { kind: 'label' });
+  // Replace a photo through the app, so an earlier photo is part of the backup too.
+  await page.getByRole('navigation').getByRole('link', { name: 'Review' }).click();
+  await page.reload();
+  await page.getByRole('link', { name: 'Look closer' }).first().click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Replace photo' }).click();
+  await (await chooser).setFiles({ name: 'new.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from(pictures[0], 'base64'), Buffer.from('new')]) });
+  await expect(page.getByText('Photo replaced')).toBeVisible({ timeout: 20_000 });
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Make a backup' }).click();
+  await expect(page.getByText('Backup ready: 6 items, 9 photos')).toBeVisible({ timeout: 40_000 });
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save backup file' }).click();
+  const file = info.outputPath('backup.zip');
+  await (await download).saveAs(file);
+  await expect(page.getByText(/^Last saved/)).toBeVisible();
+  const [before, beforeFiles] = [await dev.saved(), await dev.files()];
+  expect(before.items).toHaveLength(6);
+
+  // Make sure the empty area cannot see the first one's photo files, or matching them would prove nothing.
+  for (const item of before.items) {
+    await copy.post('/restore/start', { item });
+    await expect(copy.post('/restore/finish', { item })).rejects.toThrow();
+  }
+
+  // Restore into the empty area, with the connection failing partway through the first time.
+  const other = await browser.newContext({ serviceWorkers: 'block' });
+  const there = await other.newPage();
+  await open(there, EMPTY);
+  let broken = true;
+  let puts = 0;
+  await there.route(/storage\./, (r) => (r.request().method() === 'PUT' && broken && ++puts > 8 ? r.abort() : r.continue()));
+  const restore = async () => {
+    there.once('dialog', (d) => { expect(d.message()).toContain('has 6 items and 9 photos'); void d.accept(); });
+    await there.getByLabel('Backup file').setInputFiles(file);
+  };
+  await restore();
+  await expect(there.getByText(/could not be restored/)).toBeVisible({ timeout: 40_000 });
+  const partly = (await copy.saved()).items.length;
+  expect(partly).toBeLessThan(6);
+  broken = false;
+  await restore();
+  await expect(there.getByText(`Restored ${6 - partly} item`)).toBeVisible({ timeout: 40_000 });
+  expect(await copy.saved()).toEqual(before);
+  expect(await copy.files()).toEqual(beforeFiles);
+
+  // Restoring again changes nothing, even after an edit. A deleted item comes back.
+  await copy.post('/items/details', { itemIds: [ids[4]], set: { name: 'Edited later' } });
+  await copy.post('/delete', { itemIds: [ids[0]] });
+  await restore();
+  await expect(there.getByText('Restored 1 item.')).toBeVisible({ timeout: 40_000 });
+  const after = await copy.saved();
+  expect(after.items.find((i) => i.id === ids[4])!.name).toBe('Edited later');
+  expect(after.items.find((i) => i.id === ids[0])).toEqual(before.items.find((i) => i.id === ids[0]));
+  await Promise.all([dev.empty(), copy.empty()]);
+  await context.close();
+  await other.close();
+});

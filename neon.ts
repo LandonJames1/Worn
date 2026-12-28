@@ -1,7 +1,7 @@
 import { defineConfig } from '@neon/config/v1';
 
-// WORN_TARGET is set by scripts/deploy-api.mjs. Only the dev branch accepts localhost.
-const isDev = process.env.WORN_TARGET === 'dev';
+// WORN_TARGET is set by scripts/deploy-api.mjs. Only the branches for automated tests accept localhost.
+const isDev = ['dev', 'restore'].includes(process.env.WORN_TARGET ?? '');
 const site = 'https://landonjames1.github.io';
 
 export default defineConfig({

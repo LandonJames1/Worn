@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { apiUrl, target } from './lib.mjs';
 
 const t = target();
-if (t === 'dev') throw new Error('dev is only for automated tests');
+if (t === 'dev' || t === 'restore') throw new Error(`${t} is only for automated tests`);
 execFileSync('npx', ['vite', 'build', '--logLevel', 'warn'], {
   stdio: 'inherit', env: { ...process.env, WORN_TARGET: t, VITE_API_URL: apiUrl(t) },
 });

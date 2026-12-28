@@ -8,11 +8,11 @@ import { apiUrl, authUrl, databaseUrl } from './lib.mjs';
 
 const env = {
   ...process.env, ...parseEnv(readFileSync('.env.dev', 'utf8')),
-  WORN_TARGET: 'dev', VITE_API_URL: apiUrl('dev'), WORN_AUTH_URL: authUrl('dev'),
+  WORN_TARGET: 'dev', VITE_API_URL: apiUrl('dev'), WORN_RESTORE_URL: apiUrl('restore'), WORN_AUTH_URL: authUrl('dev'),
 };
 const parts = {
   types: ['tsc', '--noEmit'],
-  search: ['vitest', 'run', '--root', '.', 'tests/filter.test.ts'],
+  search: ['vitest', 'run', '--root', '.', 'tests/filter.test.ts', 'tests/zip.test.ts'],
   api: ['vitest', 'run', '--root', '.', 'tests/api.test.ts'],
   build: ['vite', 'build', '--logLevel', 'warn'],
   phone: ['playwright', 'test', ...process.argv.slice(3)],

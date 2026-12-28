@@ -1,14 +1,14 @@
 import { execFileSync } from 'node:child_process';
 
 export const PROJECT = 'still-pond-37646087';
-// real = main. test = the owner's phone testing. dev = automated tests.
-export const BRANCHES = { real: 'main', test: 'test', dev: 'dev' };
+// real = main. test = the owner's phone testing. dev = automated tests. restore = where tests restore backups.
+export const BRANCHES = { real: 'main', test: 'test', dev: 'dev', restore: 'restore-check' };
 export const SITE = 'https://landonjames1.github.io';
 
 export function target() {
   const t = process.argv[2];
   if (!Object.hasOwn(BRANCHES, t)) {
-    console.error('Say which one: real, test, or dev');
+    console.error('Say which one: real, test, dev, or restore');
     process.exit(1);
   }
   return t;

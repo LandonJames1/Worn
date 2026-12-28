@@ -11,7 +11,7 @@ async function signIn(page: Page) {
 }
 const tab = (page: Page, name: string | RegExp) => page.getByRole('navigation').getByRole('link', { name });
 const tiles = (page: Page) => page.locator('.tile');
-const pick = (page: Page) => page.locator('input[type=file]');
+const pick = (page: Page) => page.locator('input[accept="image/*"]');
 const uploaded = (page: Page, n: number) => expect(page.getByText(`${n} of ${n} photo${n === 1 ? '' : 's'} uploaded`)).toBeVisible({ timeout: 30_000 });
 
 // Starts from an empty closet, so each test can count exactly. This only ever runs on the dev branch.

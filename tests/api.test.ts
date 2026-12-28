@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], [`/groupings/${id}/undo`, {}], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/unknown'],
   ];
   for (const [path, body] of calls) {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -261,6 +261,28 @@ test('undo is refused if it would separate a photo from the one it replaced', as
   const n = await upload({ replaces: b });
   expect((await call(`/groupings/${undoId}/undo`, {})).status).toBe(409);
   expect((await itemOf(n)).photos).toHaveLength(2);
+}, 30_000);
+
+test('restoring refuses damaged items and never touches what is here', async () => {
+  const a = await upload();
+  const here = await itemOf(a);
+  type Saved = { id: string; name: string | null; mainPhotoId: string; createdAt: string; photos: { id: string; replaces: string | null }[] };
+  const saved = (await (await call('/export')).json() as { items: Saved[] }).items.find((i) => i.id === here.id)!;
+  const finish = async (item: unknown) => { const r = await call('/restore/finish', { item }); return [r.status, (await r.json() as { photos?: number }).photos]; };
+  expect(await finish({ ...saved, name: 'Changed' })).toEqual([200, 0]);
+  expect((await itemOf(a)).name).toBeNull();
+  // The same photo under another item id is still the photo that is already here.
+  expect(await finish({ ...saved, id: crypto.randomUUID() })).toEqual([200, 0]);
+  const fresh = crypto.randomUUID();
+  const other = { ...saved, id: crypto.randomUUID(), mainPhotoId: fresh, photos: [{ ...saved.photos[0], id: fresh }] };
+  expect((await finish(other))[0]).toBe(404);
+  const photo = other.photos[0];
+  const twin = crypto.randomUUID();
+  for (const bad of [null, {}, { ...other, photos: [] }, { ...other, name: 'x'.repeat(81) }, { ...other, createdAt: 'soon' },
+    { ...other, mainPhotoId: a }, { ...other, photos: [{ ...photo, replaces: fresh }] },
+    { ...other, photos: [{ ...photo, replaces: twin }, { ...photo, id: twin, replaces: fresh }] }]) {
+    expect((await call('/restore/start', { item: bad })).status).toBe(400);
+  }
 }, 30_000);
 
 test('signing out ends the session', async () => {

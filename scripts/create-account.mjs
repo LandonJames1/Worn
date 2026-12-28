@@ -38,7 +38,7 @@ try {
   if ((await db.query('select 1 from app_owner')).rowCount) {
     throw new Error('An account already exists here. Nothing was changed.');
   }
-  let { WORN_EMAIL: email, WORN_PASSWORD: password } = t === 'dev' ? process.env : {};
+  let { WORN_EMAIL: email, WORN_PASSWORD: password } = t === 'dev' || t === 'restore' ? process.env : {};
   if (!email) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     email = (await rl.question('Email: ')).trim();

@@ -7,6 +7,7 @@ import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCom
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { CHOICES, FIELDS, TEXT_LIMIT } from '../shared/lists';
 import type { Field } from '../shared/lists';
+import type { Backup, BackupItem, BackupPhoto } from '../shared/backup';
 
 const BUCKET = 'photos';
 const UPLOAD_LINK_SECONDS = 10 * 60;
@@ -219,38 +220,32 @@ app.get('/photos/:id/url', async (c) => {
   });
 });
 
-// The photo id comes from the photo's contents, so adding the same photo twice never creates a second copy.
-app.post('/uploads', async (c) => {
-  const { id, width, height, cutout } = await readBody(c);
-  if (!isUuid(id)) return fail(c, 400, 'Bad photo');
-  const size = (n: unknown) => (Number.isInteger(n) && (n as number) > 0 && (n as number) <= 4096 ? n : null);
-  const key = (kind: string, on: boolean) => (on ? `${kind}/${id}.png` : null);
+const pixels = (n: unknown) => (Number.isInteger(n) && (n as number) > 0 && (n as number) <= 4096 ? (n as number) : null);
+
+async function startUpload(id: string, width: unknown, height: unknown, cutout: boolean) {
+  const key = (kind: string) => (cutout ? `${kind}/${id}.png` : null);
   await pool.query(
     `insert into photos (id, full_key, thumb_key, mask_key, thumb_mask_key, width, height)
      values ($1, $2, $3, $4, $5, $6, $7)
      on conflict (id) do update set mask_key = excluded.mask_key, thumb_mask_key = excluded.thumb_mask_key,
        width = excluded.width, height = excluded.height
      where photos.uploaded_at is null`,
-    [id, `full/${id}.jpg`, `thumb/${id}.jpg`, key('mask', cutout === true), key('thumb-mask', cutout === true), size(width), size(height)]);
+    [id, `full/${id}.jpg`, `thumb/${id}.jpg`, key('mask'), key('thumb-mask'), pixels(width), pixels(height)]);
   const { rows: [p] } = await pool.query(
     'select full_key, thumb_key, mask_key, thumb_mask_key, uploaded_at from photos where id = $1', [id]);
-  if (p.uploaded_at) return c.json({ done: true });
+  if (p.uploaded_at) return { done: true };
   const link = async (k: string | null) => (k ? putUrl(k) : null);
-  return c.json({
+  return {
     done: false, fullUrl: await link(p.full_key), thumbUrl: await link(p.thumb_key),
     maskUrl: await link(p.mask_key), thumbMaskUrl: await link(p.thumb_mask_key),
-  });
-});
+  };
+}
 
-// A new photo becomes its own item, unless it is sent with an item to join or a photo to replace.
-app.post('/uploads/:id/complete', async (c) => {
-  const id = c.req.param('id');
-  if (!isUuid(id)) return fail(c, 400, 'Bad photo');
-  const { itemId: joins, kind, replaces } = await readBody(c);
-  if ((joins !== undefined && !isUuid(joins)) || (replaces !== undefined && !isUuid(replaces))) return fail(c, 400, 'Bad item');
+// Checks that every file of a photo has arrived. Gives their sizes, in the order full, thumb, mask, thumb mask.
+async function arrived(id: string): Promise<{ sizes: number[] } | { error: string; status: 400 | 404 | 409 }> {
   const { rows: [p] } = await pool.query('select full_key, thumb_key, mask_key, thumb_mask_key from photos where id = $1', [id]);
-  if (!p) return fail(c, 404, 'Photo not found');
-  // Size of a stored file. A file this photo does not need counts as 0. A missing one is null.
+  if (!p) return { error: 'Photo not found', status: 404 };
+  // A file this photo does not need counts as 0. A missing one is null.
   const size = async (key: string | null) => {
     if (!key) return 0;
     try {
@@ -260,9 +255,28 @@ app.post('/uploads/:id/complete', async (c) => {
       throw e;
     }
   };
-  const [full, thumb, mask, thumbMask] = await Promise.all([p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key].map(size));
-  if (full === null || thumb === null || mask === null || thumbMask === null) return fail(c, 409, 'The photo did not finish uploading');
-  if (Math.max(full, mask) > MAX_FULL_BYTES || Math.max(thumb, thumbMask) > MAX_THUMB_BYTES) return fail(c, 400, 'Photo is too large');
+  const sizes = await Promise.all([p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key].map(size));
+  if (!sizes.every((n) => n !== null)) return { error: 'The photo did not finish uploading', status: 409 };
+  const [full, thumb, mask, thumbMask] = sizes;
+  if (Math.max(full, mask) > MAX_FULL_BYTES || Math.max(thumb, thumbMask) > MAX_THUMB_BYTES) return { error: 'Photo is too large', status: 400 };
+  return { sizes };
+}
+
+// The photo id comes from the photo's contents, so adding the same photo twice never creates a second copy.
+app.post('/uploads', async (c) => {
+  const { id, width, height, cutout } = await readBody(c);
+  if (!isUuid(id)) return fail(c, 400, 'Bad photo');
+  return c.json(await startUpload(id, width, height, cutout === true));
+});
+
+// A new photo becomes its own item, unless it is sent with an item to join or a photo to replace.
+app.post('/uploads/:id/complete', async (c) => {
+  const id = c.req.param('id');
+  if (!isUuid(id)) return fail(c, 400, 'Bad photo');
+  const { itemId: joins, kind, replaces } = await readBody(c);
+  if ((joins !== undefined && !isUuid(joins)) || (replaces !== undefined && !isUuid(replaces))) return fail(c, 400, 'Bad item');
+  const files = await arrived(id);
+  if ('error' in files) return fail(c, files.status, files.error);
   const ok = await transaction(async (db) => {
     const { rows: [row] } = await db.query('select uploaded_at from photos where id = $1 for update', [id]);
     if (!row) return false;
@@ -270,7 +284,7 @@ app.post('/uploads/:id/complete', async (c) => {
     const save = (itemId: string, photoKind = 'garment', old: string | null = null) => db.query(
       `update photos set item_id = $2, full_bytes = $3, thumb_bytes = $4, mask_bytes = $5, thumb_mask_bytes = $6,
               kind = $7, replaces_photo_id = $8, uploaded_at = now()
-        where id = $1`, [id, itemId, full, thumb, mask, thumbMask, photoKind, old]);
+        where id = $1`, [id, itemId, ...files.sizes, photoKind, old]);
     if (isUuid(replaces)) {
       const at = await lockPhoto(db, replaces);
       if (!at?.current) return false;
@@ -499,6 +513,87 @@ app.post('/delete', async (c) => {
     return ids;
   });
   return c.json({ photoIds: deleted });
+});
+
+// Everything needed to rebuild the closet, except the photo files, which the app downloads one by one.
+app.get('/export', async (c) => {
+  const { rows } = await pool.query(
+    `select i.id, ${FIELDS.map((f) => `i.${f}`).join(', ')}, i.main_photo_id as "mainPhotoId",
+            to_json(i.created_at) #>> '{}' as "createdAt", to_json(i.archived_at) #>> '{}' as "archivedAt",
+            json_agg(json_build_object('id', p.id, 'kind', p.kind, 'width', p.width, 'height', p.height, 'cutout', p.mask_key is not null,
+                       'replaces', p.replaces_photo_id, 'createdAt', p.created_at) order by p.created_at, p.id) as photos
+       from items i join photos p on p.item_id = i.id and p.uploaded_at is not null
+      where i.merged_into is null
+      group by i.id order by i.created_at, i.id`);
+  return c.json({ app: 'Worn', version: 1, savedAt: new Date().toISOString(), items: rows } satisfies Backup);
+});
+
+// Reads one item from a backup, or gives null if anything about it is not as expected.
+function readItem(v: unknown): BackupItem | null {
+  const i = v as BackupItem;
+  const date = (d: unknown) => typeof d === 'string' && d.length < 40 && !Number.isNaN(Date.parse(d));
+  if (!i || typeof i !== 'object' || !isUuid(i.id) || !date(i.createdAt) || !(i.archivedAt === null || date(i.archivedAt))) return null;
+  if (!Array.isArray(i.photos) || !i.photos.length || i.photos.length > 200) return null;
+  if (!FIELDS.every((f) => i[f] == null || (typeof i[f] === 'string' && i[f].length <= TEXT_LIMIT))) return null;
+  const ids = new Set(i.photos.map((p) => p?.id));
+  const replaced = i.photos.map((p) => p?.replaces).filter(Boolean);
+  if (ids.size !== i.photos.length || new Set(replaced).size !== replaced.length || !ids.has(i.mainPhotoId)) return null;
+  for (const p of i.photos) {
+    if (!isUuid(p?.id) || !date(p.createdAt) || !['garment', 'label'].includes(p.kind) || typeof p.cutout !== 'boolean') return null;
+    if (p.replaces !== null && (!ids.has(p.replaces) || p.replaces === p.id)) return null;
+  }
+  // Each photo must lead back from a current one, which rules out loops.
+  const heads = i.photos.filter((p) => !replaced.includes(p.id));
+  if (heads.flatMap((p) => versionsOf(p, i.photos)).length !== i.photos.length) return null;
+  return i;
+}
+
+// Which photos of a backed up item to bring back. None if the item is still here, or its photos all are.
+async function toRestore(db: Db, item: BackupItem): Promise<BackupPhoto[]> {
+  if ((await db.query('select 1 from items where id = $1', [item.id])).rows.length) return [];
+  const { rows } = await db.query('select id from photos where id = any($1::uuid[]) and uploaded_at is not null', [item.photos.map((p) => p.id)]);
+  return item.photos.filter((p) => !rows.some((r) => r.id === p.id));
+}
+
+// Restoring only adds what is missing. It never changes an item or photo that is already here.
+app.post('/restore/start', async (c) => {
+  const item = readItem((await readBody(c)).item);
+  if (!item) return fail(c, 400, 'This item in the backup is damaged');
+  const photos = await toRestore(pool, item);
+  return c.json({ photos: await Promise.all(photos.map(async (p) => ({ id: p.id, ...(await startUpload(p.id, p.width, p.height, p.cutout)) }))) });
+});
+
+app.post('/restore/finish', async (c) => {
+  const item = readItem((await readBody(c)).item);
+  if (!item) return fail(c, 400, 'This item in the backup is damaged');
+  const photos = await toRestore(pool, item);
+  const sizes = new Map<string, number[]>();
+  for (const p of photos) {
+    const files = await arrived(p.id);
+    if ('error' in files) return fail(c, files.status, files.error);
+    sizes.set(p.id, files.sizes);
+  }
+  const restored = await transaction(async (db) => {
+    // Checked again now that nothing else can change these photos.
+    await db.query('select id from photos where id = any($1::uuid[]) order by id for update', [item.photos.map((p) => p.id)]);
+    const now = (await toRestore(db, item)).filter((p) => sizes.has(p.id));
+    if (!now.length) return 0;
+    const { rowCount } = await db.query(
+      `insert into items (id, created_at, archived_at, ${FIELDS.join(', ')}) values ($1, $2, $3, ${FIELDS.map((_, i) => `$${i + 4}`).join(', ')})
+       on conflict (id) do nothing`, [item.id, item.createdAt, item.archivedAt, ...FIELDS.map((f) => item[f]?.trim() || null)]);
+    if (!rowCount) return 0;
+    const back = new Set(now.map((p) => p.id));
+    for (const p of now) {
+      await db.query(
+        `update photos set item_id = $2, full_bytes = $3, thumb_bytes = $4, mask_bytes = $5, thumb_mask_bytes = $6,
+                kind = $7, replaces_photo_id = $8, created_at = $9, uploaded_at = now()
+          where id = $1`, [p.id, item.id, ...sizes.get(p.id)!, p.kind, p.replaces && back.has(p.replaces) ? p.replaces : null, p.createdAt]);
+    }
+    if (back.has(item.mainPhotoId)) await db.query('update items set main_photo_id = $2 where id = $1', [item.id, item.mainPhotoId]);
+    await fixMain(db, [item.id]);
+    return now.length;
+  });
+  return c.json({ photos: restored });
 });
 
 export default app;

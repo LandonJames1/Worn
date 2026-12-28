@@ -123,7 +123,7 @@ export async function deleteForever(what: { photoIds?: string[]; itemIds?: strin
   await Promise.all(photoIds.map((id) => Promise.all([cache?.delete(thumbKey(id, 'color')), cache?.delete(thumbKey(id, 'mask'))]).catch(() => [])));
 }
 
-async function download(url: string | null) {
+export async function download(url: string | null) {
   if (!url) return null;
   const res = await fetch(url);
   if (!res.ok) throw new Error('This photo could not be loaded');

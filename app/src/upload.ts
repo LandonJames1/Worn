@@ -22,7 +22,7 @@ function inTurn<T>(work: () => Promise<T>) {
   return next;
 }
 
-async function put(url: string | null, blob: Blob | null) {
+export async function put(url: string | null, blob: Blob | null) {
   if (!url || !blob) return;
   const res = await fetch(url, { method: 'PUT', headers: { 'content-type': blob.type }, body: blob })
     .catch(() => { throw new Error('Connection lost during upload'); });

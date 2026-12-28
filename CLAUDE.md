@@ -10,7 +10,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Step 2 (design): look chosen 2026-12-27.
 - Step 3 (adding clothes): confirmed working on the owner's iPhone 2026-12-27.
 - Step 4 (closet): done 2026-12-28, with changes the owner asked for: item names, margins, bottom bar.
-- Step 5 (backup): in progress.
+- Step 5 (backup): done 2026-12-28. The owner said to continue with the rest of the build.
 
 ## What it is for
 
@@ -101,6 +101,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - `real` (Neon branch `main`, site `/Worn/`): the real closet. Nothing is deployed here yet.
 - `test` (Neon branch `test`, site `/Worn/test/`, app name Worn Test): the owner's iPhone testing.
 - `dev` (Neon branch `dev`): automated tests only.
+- `restore` (Neon branch `restore-check`): empty, with its own separate photo storage. The backup test restores into it and compares every detail and file.
 
 ### Commands
 
@@ -141,6 +142,9 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - A label photo is never an item's main photo while it has another photo.
 - Archived items cannot be edited until restored.
 - Offline: the closet list and every current thumbnail are saved on the phone each time the closet loads. Signing out removes them. Playwright's default private mode forgets saved photos on reload, so the offline test uses a normal profile.
+- A backup is a plain zip: `closet.json`, full photos in `photos/`, thumbnails in `small/`. It includes the archive and earlier photos, but not the "Same item" undo history.
+- Restoring only adds what is missing. Items and photos already in the closet are never changed. It is safe to run again after a failure.
+- A backup downloads every photo, so it counts toward the 5 GB monthly transfer. The zip is limited to 3.9 GB.
 - Neon branches `test-backup-step2` and `test-backup-step4` are copies of `test` from before tables changed.
 - The bottom bar is replaced by the action buttons while items are picked. Outfits and Trips will need places in it in Steps 7 and 8.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.

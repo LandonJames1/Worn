@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useLayoutEffect, useRef, useState }
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, isSignedIn, keepForOffline, savedCloset, signIn, whenSignedOut } from './api';
 import type { Closet } from './api';
+import { clearJob, currentJob } from './backup';
 import { ArchivePage, ClosetPage, ReviewPage } from './closet';
 import type { Shared, Toast } from './closet';
 import { EVERYTHING } from './filter';
@@ -88,7 +89,7 @@ function App() {
       } else setError(message(e));
     }
   }, []);
-  useEffect(() => whenSignedOut(() => { setSignedIn(false); setCloset(null); setError(''); setUploads([]); setToast(null); setView(EVERYTHING); setOffline(false); location.hash = ''; }), []);
+  useEffect(() => whenSignedOut(() => { clearJob(); setSignedIn(false); setCloset(null); setError(''); setUploads([]); setToast(null); setView(EVERYTHING); setOffline(false); location.hash = ''; }), []);
   useEffect(() => {
     if (!signedIn) return;
     // Show the closet saved on the phone right away, then bring it up to date.
@@ -144,7 +145,8 @@ function App() {
     </section>
   );
   const add = (to?: Target) => {
-    if (running || failed.length) setToast({ text: running ? 'Wait for these photos to finish first' : 'Retry or skip the failed photos first' });
+    if (currentJob()?.running) setToast({ text: 'Wait for the backup to finish first' });
+    else if (running || failed.length) setToast({ text: running ? 'Wait for these photos to finish first' : 'Retry or skip the failed photos first' });
     else if (input.current) {
       target.current = to;
       input.current.multiple = !(to && 'replaces' in to);
@@ -164,7 +166,7 @@ function App() {
   const shared: Shared | null = closet && { closet, reload, say: setToast, offline, panel, adding: running, add, view, setView };
   return (
     <main>
-      <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => {
+      <input ref={input} type="file" accept="image/*" aria-label="Photos" multiple hidden onChange={(e) => {
         const list = [...(e.target.files ?? [])].map((file): Upload => ({ key: crypto.randomUUID(), file, to: target.current, status: 'waiting' }));
         e.target.value = '';
         if (!list.length) return;
@@ -208,7 +210,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   // Look for a new version each time the app is opened, and switch to it unless photos are uploading or details are being edited.
   const hadVersion = !!navigator.serviceWorker.controller;
   let updated = false;
-  const refresh = () => { if (updated && !uploading && !document.querySelector('dialog[open]')) location.reload(); };
+  const refresh = () => { if (updated && !uploading && !currentJob() && !document.querySelector('dialog[open]')) location.reload(); };
   navigator.serviceWorker.addEventListener('controllerchange', () => { updated = hadVersion; refresh(); });
   navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).then((reg) => {
     document.addEventListener('visibilitychange', () => {

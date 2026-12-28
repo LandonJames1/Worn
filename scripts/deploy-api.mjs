@@ -28,18 +28,19 @@ try {
     forcePathStyle: true,
     credentials: { accessKeyId: env.AWS_ACCESS_KEY_ID, secretAccessKey: env.AWS_SECRET_ACCESS_KEY },
   });
-  await s3.send(new PutBucketCorsCommand({
+  // The restore branch inherits its bucket from dev, and Neon does not allow this setting on an inherited one.
+  if (t !== 'restore') await s3.send(new PutBucketCorsCommand({
     Bucket: 'photos',
     CORSConfiguration: {
       CORSRules: [{
-        AllowedOrigins: t === 'dev' ? [SITE, 'http://localhost:4173'] : [SITE],
+        AllowedOrigins: t === 'dev' || t === 'restore' ? [SITE, 'http://localhost:4173'] : [SITE],
         AllowedMethods: ['GET', 'PUT'],
         AllowedHeaders: ['content-type'],
         MaxAgeSeconds: 3600,
       }],
     },
   }));
-  console.log('Photo storage limited to the app');
+  console.log(t === 'restore' ? 'Photo storage inherited from dev, not limited to the app' : 'Photo storage limited to the app');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
