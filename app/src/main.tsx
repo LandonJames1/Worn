@@ -7,16 +7,19 @@ import { ArchivePage, ClosetPage, ReviewPage } from './closet';
 import type { Shared, Toast } from './closet';
 import { EVERYTHING } from './filter';
 import { ItemPage } from './item';
+import { OutfitEditor, OutfitPage, OutfitsPage } from './outfits';
 import { SettingsPage } from './settings';
+import { TripItems, TripOutfits, TripPage, TripsPage } from './trips';
 import { runUploads } from './upload';
 import type { Target, Upload } from './upload';
 import { Icon, message, plural } from './ui';
+import type { IconName } from './ui';
 import './style.css';
 
 declare const __APP_NAME__: string;
 let uploading = false;
 
-// Pages reopen where you left them. Item pages always open at the top.
+// Main pages reopen where you left them. Everything else opens at the top.
 history.scrollRestoration = 'manual';
 const scrolls = new Map<string, number>();
 function useHash() {
@@ -30,7 +33,7 @@ function useHash() {
   useLayoutEffect(() => {
     if (shown.current === hash) return;
     shown.current = hash;
-    scrollTo(0, hash.startsWith('#/item/') ? 0 : scrolls.get(hash) ?? 0);
+    scrollTo(0, /^#\/(item|outfit|trip)\//.test(hash) ? 0 : scrolls.get(hash) ?? 0);
   }, [hash]);
   return hash;
 }
@@ -153,17 +156,42 @@ function App() {
       input.current.click();
     }
   };
-  const id = hash.match(/^#\/item\/([\w-]+)$/)?.[1];
-  const item = id && closet?.items.find((i) => i.id === id);
-  const page = item ? (item.archived ? '#/archive' : item.type ? '#/' : '#/review') : ['#/review', '#/archive', '#/settings'].includes(hash) ? hash : '#/';
+  const [, kind, id, part] = hash.match(/^#\/(item|outfit|trip)\/([\w-]+)(?:\/(\w+))?$/) ?? [];
+  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/trips', '#/archive': '#/settings', '#/settings': '#/settings' } as Record<string, string>;
+  const item = kind === 'item' ? closet?.items.find((i) => i.id === id) : undefined;
+  const page = kind === 'outfit' ? '#/outfits' : kind === 'trip' ? '#/trips' : item?.archived ? '#/settings' : pages[hash] ?? '#/';
   const waiting = closet?.items.filter((i) => !i.type && !i.archived).length ?? 0;
   // Tapping the page you are already on goes back to its top.
-  const tab = (href: string, name: string, icon: 'closet' | 'review' | 'archive' | 'settings', badge = 0) => (
+  const tab = (href: string, name: string, icon: IconName, badge = 0) => (
     <a href={href} aria-current={page === href ? 'page' : undefined} aria-label={badge ? `${name}, ${badge} new` : name}
       onClick={() => { if ((hash || '#/') === href) scrollTo({ top: 0, behavior: 'smooth' }); }}>
       <Icon name={icon} />{badge > 0 && <i>{badge > 99 ? '99+' : badge}</i>}<span>{name}</span></a>
   );
-  const shared: Shared | null = closet && { closet, reload, say: setToast, offline, panel, adding: running, add, view, setView };
+  const update = (f: (c: Closet) => Closet) => setCloset((c) => {
+    const next = c && f(c);
+    if (next) void keepForOffline(next);
+    return next;
+  });
+  const shared: Shared | null = closet && { closet, update, reload, say: setToast, offline, panel, adding: running, add, view, setView };
+  const show = (p: Shared) => {
+    const gone = <div className="empty"><p>That is no longer here.</p><a className="main" href={page}>Go back</a></div>;
+    if (kind === 'item') return <ItemPage key={id} {...p} item={item} />;
+    if (kind === 'outfit') {
+      if (id === 'new') return <OutfitEditor key="new" {...p} />;
+      const outfit = p.closet.outfits.find((o) => o.id === id);
+      if (!outfit) return gone;
+      return part === 'edit' && !offline ? <OutfitEditor key={hash} {...p} outfit={outfit} /> : <OutfitPage key={id} {...p} outfit={outfit} />;
+    }
+    if (kind === 'trip') {
+      const trip = p.closet.trips.find((t) => t.id === id);
+      if (!trip) return gone;
+      if (part === 'items' && !offline) return <TripItems key={hash} {...p} trip={trip} />;
+      if (part === 'outfits' && !offline) return <TripOutfits key={hash} {...p} trip={trip} />;
+      return <TripPage key={id} {...p} trip={trip} />;
+    }
+    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/settings': SettingsPage }[hash] ?? ClosetPage;
+    return <Page {...p} />;
+  };
   return (
     <main>
       <input ref={input} type="file" accept="image/*" aria-label="Photos" multiple hidden onChange={(e) => {
@@ -181,16 +209,12 @@ function App() {
       {error && <p className="pad" role="alert">{error} <button className="word" onClick={reload}>Try again</button></p>}
       {!closet && !error && <p className="empty">Opening your closet…</p>}
       {offline && <p className="offline" role="status">You're offline. You can look, but not change anything.</p>}
-      {shared && (id ? <ItemPage key={id} {...shared} item={shared.closet.items.find((i) => i.id === id)} />
-        : hash === '#/review' ? <ReviewPage {...shared} />
-        : hash === '#/archive' ? <ArchivePage {...shared} />
-        : hash === '#/settings' ? <SettingsPage {...shared} />
-        : <ClosetPage {...shared} />)}
+      {shared && show(shared)}
       <nav aria-label="Main">
-        {tab('#/', 'Closet', 'closet')}
-        {tab('#/review', 'Review', 'review', waiting)}
+        {tab('#/', 'Closet', 'closet', waiting)}
+        {tab('#/outfits', 'Outfits', 'outfits')}
         <button aria-label="Add photos" disabled={offline || !closet} onClick={() => add()}><Icon name="plus" /><span>Add</span></button>
-        {tab('#/archive', 'Archive', 'archive')}
+        {tab('#/trips', 'Trips', 'trips')}
         {tab('#/settings', 'Settings', 'settings')}
       </nav>
       {toast && (

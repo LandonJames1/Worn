@@ -10,7 +10,11 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Step 2 (design): look chosen 2026-12-27.
 - Step 3 (adding clothes): confirmed working on the owner's iPhone 2026-12-27.
 - Step 4 (closet): done 2026-12-28, with changes the owner asked for: item names, margins, bottom bar.
-- Step 5 (backup): done 2026-12-28. The owner said to continue with the rest of the build.
+- Step 5 (backup): built and proven in automated tests 2026-12-28. The owner has not yet confirmed saving and restoring a backup on the iPhone.
+- The owner then said to continue with the rest of the build, so Steps 7 and 8 were built together.
+- Step 6 (real use): the real app is set up and empty. Waiting for the owner to create their account and add about 20 items.
+- Step 7 (outfits) and Step 8 (trips): built 2026-12-28, waiting for the owner to test and approve.
+- Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
 
@@ -31,7 +35,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Only one photo and a type are required. Everything else can be blank.
 - New uploads have no type yet, so they wait in "Needs review" until I set one.
 - I can permanently delete a photo, an item, or several items at once. The app always asks first. Deleting an item's last photo deletes the item.
-- Design: Look 1's magazine style with Look 2's tools, meaning search and filter always visible and a choice of 2, 3, or 4 items per row, starting at 4. Prototypes are in `design/looks/`, rules in `design/README.md`.
+- Design: Look 1's magazine style with Look 2's tools, meaning search and filter always visible and 2 to 6 items per row, starting at 4, changed by pinching like iPhone Photos. The same choice is in Settings. Prototypes are in `design/looks/`, rules in `design/README.md`.
 - My photos are edited in Gemini first. They are large PNG cutouts with transparent backgrounds. The app must never crop or visibly edit a photo.
 - Do not add an image package. Shrink photos using only what is built into Safari.
 - No photo editing in the app for now. I need to be able to replace a photo while the original is kept.
@@ -43,7 +47,9 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - A filter for items with missing details.
 - Items can have an optional name, so I can search for something specific. Names are set one item at a time.
 - Nothing on a page touches the edges of the screen, least of all photos.
-- Navigation is a bottom bar that never moves, like Instagram: Closet, Review, Add, Archive, Settings. No back arrows or buttons at the top that scroll away.
+- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Trips, Settings. No back arrows or buttons at the top that scroll away. Review opens from the closet when something is waiting. Archive is in Settings.
+- An item's page title is its name, or a description such as "White T-shirt" if it has none. The name is not repeated in the details.
+- Item, outfit, and trip pages have one row of matching buttons. Every photo action is in one list under Photos.
 - Light and dark mode, following the iPhone setting.
 
 ### Not included for now
@@ -98,7 +104,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 
 ### Areas
 
-- `real` (Neon branch `main`, site `/Worn/`): the real closet. Nothing is deployed here yet.
+- `real` (Neon branch `main`, site `/Worn/`): the real closet. Make a Neon backup branch before changing its tables.
 - `test` (Neon branch `test`, site `/Worn/test/`, app name Worn Test): the owner's iPhone testing.
 - `dev` (Neon branch `dev`): automated tests only.
 - `restore` (Neon branch `restore-check`): empty, with its own separate photo storage. The backup test restores into it and compares every detail and file.
@@ -117,7 +123,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - Groupings: what each "Same item" changed, so it can be undone
 - Outfits: name, and the items in each
 - Trips: dates, destination, and chosen outfits and items
-- Packing list: one line per item per trip, with a checkbox
+- Packing list: worked out from the trip's outfits and items. Only the checked items are stored
 
 ## Technical notes
 
@@ -145,8 +151,11 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - A backup is a plain zip: `closet.json`, full photos in `photos/`, thumbnails in `small/`. It includes the archive and earlier photos, but not the "Same item" undo history.
 - Restoring only adds what is missing. Items and photos already in the closet are never changed. It is safe to run again after a failure.
 - A backup downloads every photo, so it counts toward the 5 GB monthly transfer. The zip is limited to 3.9 GB.
-- Neon branches `test-backup-step2` and `test-backup-step4` are copies of `test` from before tables changed.
-- The bottom bar is replaced by the action buttons while items are picked. Outfits and Trips will need places in it in Steps 7 and 8.
+- Outfits and trips keep pointing at an item after it is grouped into another, and show the item it became part of. This is why undo works for them too.
+- Outfit names and trip dates are optional. Deleting an outfit or trip never deletes clothes.
+- Deleting an item removes it from outfits and trips. Restoring that item from a backup does not put it back into outfits that still exist.
+- Neon branches `test-backup-step2`, `test-backup-step4`, and `test-backup-step5` are copies of `test` from before tables changed.
+- The bottom bar is replaced by the action buttons while items are picked.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
 - Resize photos on the phone and convert them to JPEG before uploading. Upload a few at a time, show progress, and allow retrying failures without redoing the rest.
 

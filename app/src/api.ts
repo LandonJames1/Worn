@@ -1,4 +1,5 @@
 import type { Details } from '../../shared/lists';
+import type { Plans } from '../../shared/plans';
 import type { Part } from './cutout';
 
 const API = import.meta.env.VITE_API_URL as string;
@@ -9,7 +10,7 @@ const PHOTO_CACHE = `worn-photos-2:${BASE}`;
 export type Version = { id: string; kind: 'garment' | 'label'; width: number | null; height: number | null; thumbUrl: string; thumbMaskUrl: string | null };
 export type Photo = Version & { earlier: Version[] };
 export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[] };
-export type Closet = { items: Item[]; storage: { used: number; limit: number } };
+export type Closet = { items: Item[]; storage: { used: number; limit: number } } & Plans;
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -88,7 +89,8 @@ const CLOSET_KEY = `${BASE}photo-cache/closet`;
 export async function savedCloset(): Promise<Closet | null> {
   try {
     const hit = await (await caches.open(PHOTO_CACHE)).match(CLOSET_KEY);
-    return hit ? await hit.json() : null;
+    // A closet saved by an older version of the app has no outfits or trips.
+    return hit ? { outfits: [], trips: [], ...(await hit.json()) } : null;
   } catch { return null; }
 }
 

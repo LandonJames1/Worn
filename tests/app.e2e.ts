@@ -10,6 +10,11 @@ async function signIn(page: Page) {
   await expect(page.getByText('Opening your closet')).toHaveCount(0);
 }
 const tab = (page: Page, name: string | RegExp) => page.getByRole('navigation').getByRole('link', { name });
+const toReview = async (page: Page) => { await tab(page, /Closet/).click(); await page.getByRole('link', { name: 'to review' }).click(); };
+const photoAction = async (page: Page, name: string) => {
+  await page.getByRole('button', { name: 'Photos', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name }).click();
+};
 const tiles = (page: Page) => page.locator('.tile');
 const pick = (page: Page) => page.locator('input[accept="image/*"]');
 const uploaded = (page: Page, n: number) => expect(page.getByText(`${n} of ${n} photo${n === 1 ? '' : 's'} uploaded`)).toBeVisible({ timeout: 30_000 });
@@ -26,7 +31,9 @@ test.beforeAll(async ({ request }) => {
 });
 test.beforeEach(async ({ request }) => {
   const headers = { authorization: `Bearer ${token}` };
-  const { items } = await (await request.get(`${api}/items`, { headers })).json();
+  const { items, outfits, trips } = await (await request.get(`${api}/items`, { headers })).json();
+  for (const { id } of outfits) await request.post(`${api}/outfits/delete`, { headers, data: { id } });
+  for (const { id } of trips) await request.post(`${api}/trips/delete`, { headers, data: { id } });
   for (let i = 0; i < items.length; i += 100) {
     await request.post(`${api}/delete`, { headers, data: { itemIds: items.slice(i, i + 100).map((x: { id: string }) => x.id) } });
   }
@@ -100,9 +107,9 @@ test('add 10 photos, group with undo, set details for several, and reopen', asyn
   await page.close();
   const again = await context.newPage();
   await again.goto('');
-  await expect(tab(again, 'Review, 6 new')).toBeVisible();
+  await expect(tab(again, 'Closet, 6 new')).toBeVisible();
   await expect(again.getByRole('button', { name: /^White T-shirt/ })).toHaveCount(3);
-  await expect(again.getByRole('group', { name: 'Items per row' }).getByRole('button', { name: '4' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(again.locator('.grid.cols4').first()).toBeVisible();
 
   await again.getByRole('button', { name: 'White T-shirt, 2 photos' }).click();
   await expect(again.getByRole('heading', { name: 'White T-shirt' })).toBeVisible();
@@ -112,13 +119,13 @@ test('add 10 photos, group with undo, set details for several, and reopen', asyn
   await expect(strip.locator('[aria-pressed=true]')).toHaveAccessibleName(/, main$/);
   await strip.locator('[aria-pressed=false]').click();
   await expect(strip.locator('[aria-pressed=true]')).toHaveAccessibleName(/^Photo \d$/);
-  await again.getByRole('button', { name: 'Make main photo' }).click();
+  await photoAction(again, 'Make this the main photo');
   await expect(strip.locator('[aria-pressed=true]')).toHaveAccessibleName(/, main$/);
   await again.getByRole('button', { name: 'Open full size photo' }).click();
   await expect.poll(() => again.locator('.zoom img').evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([1536, 2048]);
   await again.getByRole('button', { name: 'Close photo' }).click();
-  await again.getByRole('button', { name: 'Split out' }).click();
-  await expect(again.getByRole('button', { name: 'Split out' })).toHaveCount(0);
+  await photoAction(again, 'Move to its own item');
+  await expect(strip).toHaveCount(0);
 
   await tab(again, 'Settings').click();
   await expect(again.getByText('Photo storage')).toBeVisible();
@@ -146,7 +153,7 @@ for (const scheme of ['light', 'dark'] as const) {
     // Again from the network, with nothing saved on the phone.
     await page.evaluate(async () => { for (const k of await caches.keys()) if (k.startsWith('worn-photos')) await caches.delete(k); });
     await page.reload();
-    await tab(page, /Review/).click();
+    await toReview(page);
     await looksRight('.tile .stage');
     await page.getByRole('link', { name: 'Look closer' }).click();
     await looksRight('.hero');
@@ -180,7 +187,7 @@ test('delete asks first, then removes items or a single photo', async ({ page })
   await expect(tiles(page)).toHaveCount(1);
   await page.getByRole('link', { name: 'Look closer' }).click();
   page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Delete item' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByText('Everything has a type.')).toBeVisible();
 });
 
@@ -231,9 +238,10 @@ test('search, filter, archive, and undo in the closet', async ({ page, request }
   await page.getByRole('button', { name: 'No brand, 2 items' }).click();
   await page.getByRole('button', { name: 'Show 2 items' }).click();
   await tiles(page).first().click();
-  await page.getByRole('button', { name: 'Archive item' }).click();
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
   await expect(tiles(page)).toHaveCount(1);
-  await tab(page, 'Archive').click();
+  await tab(page, 'Settings').click();
+  await page.getByRole('link', { name: 'Archive' }).click();
   await tiles(page).click();
   await page.getByRole('button', { name: 'Restore (1)' }).click();
   await expect(page.getByText('Nothing is archived.')).toBeVisible();
@@ -247,22 +255,24 @@ test('add a label, replace a photo, and go back to the earlier one', async ({ pa
   await page.getByRole('link', { name: 'Look closer' }).click();
   const choose = async (button: string, file: (typeof files)[number]) => {
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: button }).click();
+    await photoAction(page, button);
     await (await chooser).setFiles(file);
   };
   const strip = page.getByRole('group', { name: 'Photos' }).getByRole('button');
-  await choose('Add label photo', files[1]);
-  await expect(page.getByRole('button', { name: 'Photo 2, label' })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole('button', { name: 'Earlier photos' })).toHaveCount(0);
-  await choose('Replace photo', files[2]);
+  await choose('Add photos', files[1]);
+  await page.getByRole('button', { name: 'Photo 2', exact: true }).click({ timeout: 20_000 });
+  await photoAction(page, 'This is a label');
+  await expect(page.getByRole('button', { name: 'Photo 2, label' })).toBeVisible();
+  await strip.first().click();
+  await choose('Replace this photo', files[2]);
   await expect(page.getByText('Photo replaced')).toBeVisible({ timeout: 20_000 });
   await expect(strip).toHaveCount(2);
-  await page.getByRole('button', { name: 'Earlier photos' }).click();
+  await photoAction(page, 'Go back to an earlier photo');
   await page.getByRole('button', { name: 'Use this one' }).click();
   await expect(page.getByText('Changed to the earlier photo')).toBeVisible();
   await expect(strip).toHaveCount(2);
   await expect(strip.first()).toHaveAccessibleName('Photo 1, main');
-  await page.getByRole('button', { name: 'Earlier photos' }).click();
+  await photoAction(page, 'Go back to an earlier photo');
   await expect(page.getByRole('button', { name: 'Use this one' })).toHaveCount(1);
 });
 
@@ -304,10 +314,28 @@ test('name an item and find it, with the bottom bar always in place and nothing 
 
   await tab(page, 'Closet').click();
   await expect(page.locator('.tile img')).toHaveCount(4);
-  for (const n of ['4', '3', '2']) {
-    await page.getByRole('button', { name: n, exact: true }).click();
+  // Pinch in and out. Fingers apart shows fewer items per row, and the page itself never zooms.
+  const pinch = (from: number, to: number) => page.evaluate(([from, to]) => {
+    const send = (type: string, gap: number) => document.querySelector('.tile')!.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }),
+      { touches: gap ? [{ clientX: 180 - gap / 2, clientY: 400 }, { clientX: 180 + gap / 2, clientY: 400 }] : [] }));
+    send('touchstart', from);
+    const free = send('touchmove', to);
+    send('touchend', 0);
+    return free;
+  }, [from, to]);
+  for (const [from, to, cols] of [[100, 140, 3], [100, 140, 2], [100, 140, 2], [140, 100, 3], [140, 100, 4], [140, 100, 5], [140, 100, 6], [140, 100, 6], [100, 105, 6], [100, 140, 5]]) {
+    expect(await pinch(from, to)).toBe(false);
+    await expect(page.locator(`.grid.cols${cols}`).first()).toBeVisible();
+    await page.waitForTimeout(280);
     await check();
   }
+  await page.reload();
+  await expect(page.locator('.grid.cols5').first()).toBeVisible();
+  await tab(page, 'Settings').click();
+  await page.getByRole('group', { name: 'Items per row' }).getByRole('button', { name: '2' }).click();
+  await check();
+  await tab(page, 'Closet').click();
+  await expect(page.locator('.tile img')).toHaveCount(4);
   await page.evaluate(() => scrollTo(0, 400));
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
   expect(await bar.boundingBox()).toEqual(place);
@@ -315,12 +343,86 @@ test('name an item and find it, with the bottom bar always in place and nothing 
   await expect(tiles(page)).toHaveCount(1);
   await tiles(page).click();
   await expect(page.getByRole('heading', { name: "Dad's old jacket" })).toBeVisible();
+  await expect(page.getByText("Dad's old jacket")).toHaveCount(1);
   await expect(page.locator('.hero img')).toBeVisible();
   await check();
   expect(await bar.boundingBox()).toEqual(place);
   await page.getByRole('button', { name: 'Open full size photo' }).click();
   await expect(page.locator('.zoom img')).toBeVisible();
   await check();
+});
+
+test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 4));
+  await uploaded(page, 4);
+  await details(request, [{ type: 'T-shirt', color: 'White' }, { type: 'Jeans', color: 'Blue' }, { type: 'Coat' }, { type: 'Hat' }]);
+  await page.goto('');
+  await page.reload();
+  const choose = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const make = async (name: string, ...items: string[]) => {
+    await tab(page, /Outfits/).click();
+    await page.getByRole('link', { name: 'New outfit' }).click();
+    await expect(page.getByRole('button', { name: 'Save (0)' })).toBeDisabled();
+    if (name) await page.getByLabel('Name').fill(name);
+    for (const i of items) await choose(`${i}, 1 photo`);
+    await choose(`Save (${items.length})`);
+    await expect(page.getByText('Outfit saved')).toBeVisible();
+  };
+  await make('Museum day', 'White T-shirt', 'Blue jeans');
+  await expect(page.getByRole('heading', { name: 'Museum day' })).toBeVisible();
+  await make('', 'Coat', 'Blue jeans');
+  await expect(page.getByRole('heading', { name: 'Coat, blue jeans' })).toBeVisible();
+  await choose('Edit');
+  await choose('Remove Coat');
+  await choose('White T-shirt, 1 photo');
+  await choose('Save (2)');
+  await expect(page.getByRole('heading', { name: 'White T-shirt, blue jeans' })).toBeVisible();
+
+  await tab(page, 'Trips').click();
+  await choose('New trip');
+  await page.getByLabel('Destination').fill('Rome');
+  await page.getByLabel('First day').fill('2027-05-03');
+  await page.getByLabel('Last day').fill('2027-05-01');
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await page.getByLabel('Last day').fill('2027-05-09');
+  await choose('Save');
+  await expect(page.getByRole('heading', { name: 'Rome' })).toBeVisible();
+  await expect(page.getByText(/May 3.*9, 2027/)).toBeVisible();
+  await choose('Outfits');
+  await choose('Museum day, 2 items');
+  await choose('White T-shirt, blue jeans, 2 items');
+  await choose('Save (2)');
+  await choose('Items');
+  await choose('Hat, 1 photo');
+  await choose('Blue jeans, 1 photo');
+  await choose('Save (2)');
+
+  // Jeans are in both outfits and were added on their own, but there is one pair to pack.
+  await expect(page.getByText('0 of 3')).toBeVisible();
+  await expect(page.getByRole('checkbox')).toHaveCount(3);
+  await page.getByRole('checkbox', { name: 'Blue jeans' }).check();
+  await expect(page.getByText('1 of 3')).toBeVisible();
+  await page.waitForTimeout(700);
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: 'Blue jeans' })).toBeChecked();
+  await page.getByRole('checkbox', { name: 'Blue jeans' }).uncheck();
+  await expect(page.getByText('0 of 3')).toBeVisible();
+  await tab(page, 'Trips').click();
+  await expect(page.getByRole('link', { name: /Rome.*0 of 3 packed/ })).toBeVisible();
+
+  // Deleting clothes says what else it affects. Deleting an outfit keeps the clothes.
+  await tab(page, 'Closet').click();
+  await choose('Blue jeans, 1 photo');
+  page.once('dialog', (d) => { expect(d.message()).toContain('removes it from 2 outfits and 1 trip'); void d.dismiss(); });
+  await choose('Delete');
+  await tab(page, 'Outfits').click();
+  await choose('Museum day, 2 items');
+  page.once('dialog', (d) => d.accept());
+  await choose('Delete');
+  await expect(tiles(page)).toHaveCount(1);
+  await tab(page, 'Closet').click();
+  await expect(tiles(page)).toHaveCount(4);
 });
 
 test('the closet opens without a connection, view only', async ({ request, baseURL }, info) => {
@@ -357,13 +459,13 @@ test('the closet opens without a connection, view only', async ({ request, baseU
   await page.getByRole('searchbox').fill('red');
   await tiles(page).click();
   await expect(page.getByRole('heading', { name: 'Red shirt' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Edit|Delete|Archive|Replace/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Edit|Delete|Archive|Photos$/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Open full size photo' }).click();
   await expect(page.locator('.zoom img')).toBeVisible();
   await context.setOffline(false);
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await page.getByRole('button', { name: 'Close photo' }).click();
-  await expect(page.getByRole('button', { name: 'Edit details' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
   await context.close();
 });
 

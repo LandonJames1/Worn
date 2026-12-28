@@ -31,8 +31,8 @@ b { font-weight: 600; }
 .square { width: 44px; height: 44px; display: grid; place-items: center; flex: none; }
 
 h1 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 20px 16px 14px; font: 400 clamp(3.4rem, 17vw, 5rem) / .95 var(--display); letter-spacing: -.035em; }
+h1.mid { font-size: 2.6rem; line-height: 1.02; letter-spacing: -.02em; overflow-wrap: anywhere; }
 h1 small { font-size: .5em; letter-spacing: 0; }
-h1.name { display: block; padding: 20px 0 14px; font-size: 2.3rem; line-height: 1.05; letter-spacing: -.02em; }
 .section { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 16px 8px; font: 400 1.75rem/1.1 var(--display); letter-spacing: -.01em; }
 .section small { font-size: 1.25rem; }
 
@@ -44,10 +44,41 @@ h1.name { display: block; padding: 20px 0 14px; font-size: 2.3rem; line-height: 
 .row .wide { flex-basis: 100%; }
 .row.spaced { padding-top: 14px; }
 
-.tools { display: flex; align-items: center; justify-content: space-between; padding: 0 16px 6px; color: var(--soft); }
-.segments { display: flex; background: var(--fill); }
+.found { padding: 0 16px; color: var(--soft); }
+.segments { display: flex; width: max-content; margin-top: 12px; background: var(--fill); }
 .segments button { width: 48px; font-weight: 600; color: var(--ink); }
 .segments [aria-pressed='true'] { background: var(--ink); color: var(--bg); }
+
+.banner { display: flex; align-items: center; justify-content: space-between; min-height: 52px; margin: 0 16px 8px; padding: 0 12px 0 16px; background: var(--ink); color: var(--bg); }
+.line { display: flex; align-items: center; justify-content: space-between; min-height: 52px; font: 400 1.5rem/1.1 var(--display); }
+.line span { display: flex; align-items: center; gap: 6px; }
+.quick { display: flex; gap: 8px; padding: 0 16px 14px; }
+.quick button { flex: 1 1 0; min-width: 0; max-width: 50%; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: var(--fill); font-size: min(.85rem, 17px); font-weight: 600; }
+.options { display: grid; gap: 8px; padding-top: 8px; }
+.options button { min-height: 52px; padding: 0 16px; background: var(--fill); text-align: left; font-weight: 600; }
+.collage { position: absolute; inset: 8px; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 4px; }
+.collage > span { position: relative; min-height: 0; }
+.collage .more { display: grid; place-items: center; font-weight: 600; }
+.chosen .stage { flex-basis: 52px; width: 52px; }
+.chosen { padding-bottom: 6px; }
+.cards { display: grid; gap: 8px; padding: 4px 16px 12px; }
+.card { display: grid; gap: 3px; padding: 16px; background: var(--fill); }
+.card b { font: 400 1.7rem/1.1 var(--display); padding-bottom: 4px; }
+.card span { color: var(--soft); }
+label.pack { position: relative; display: flex; align-items: center; gap: 12px; min-height: 72px; margin: 0; padding: 4px 0; }
+.pack input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; z-index: 1; }
+.pack .box { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 2px solid var(--ink); color: transparent; }
+.pack .box .icon { width: 18px; height: 18px; stroke-width: 3; }
+.pack :checked + .box { background: var(--ink); color: var(--bg); }
+.pack :checked ~ .what { color: var(--soft); text-decoration: line-through; }
+.pack :focus-visible + .box { outline: 3px solid var(--ink); outline-offset: 2px; }
+.pack .stage { flex: none; width: 48px; }
+.pack .what { min-width: 0; overflow-wrap: anywhere; }
+.pack small { display: block; font-size: .82rem; color: var(--soft); }
+section.pad h3 { padding: 12px 0 2px; font-weight: 600; }
+input[type='date'] { -webkit-appearance: none; appearance: none; text-align: left; }
+input::-webkit-date-and-time-value { text-align: left; }
+.finder .wide { flex: 1; }
 
 /* Search and filter stay on screen while the closet scrolls. */
 .finder { position: sticky; top: 0; z-index: 4; display: flex; gap: 8px; padding: calc(8px + var(--safe-t)) 16px 8px; margin-top: calc(0px - var(--safe-t)); background: var(--bg); }
@@ -69,9 +100,16 @@ h1.name { display: block; padding: 20px 0 14px; font-size: 2.3rem; line-height: 
 .offline { margin: 12px 16px 0; padding: 10px 16px; background: var(--fill); font-weight: 500; }
 
 /* Nothing on a page touches the edges of the screen. */
-.grid { display: grid; gap: 4px 10px; grid-template-columns: repeat(2, 1fr); padding: 0 16px 12px; }
-.grid[data-cols='3'] { grid-template-columns: repeat(3, 1fr); column-gap: 8px; }
-.grid[data-cols='4'] { grid-template-columns: repeat(4, 1fr); gap: 7px; }
+.grid { display: grid; gap: 4px 10px; padding: 0 16px 12px; }
+.cols2 { grid-template-columns: repeat(2, 1fr); }
+.cols3 { grid-template-columns: repeat(3, 1fr); column-gap: 8px; }
+.cols4 { grid-template-columns: repeat(4, 1fr); gap: 7px; }
+.cols5 { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.cols6 { grid-template-columns: repeat(6, 1fr); gap: 5px; }
+.cols5 .count, .cols6 .count { display: none; }
+.cols5 .tick, .cols6 .tick { left: 4px; top: 4px; width: 22px; height: 22px; }
+/* The app handles pinching itself, so the page must not zoom too. */
+.grid, .grid .tile, .section { touch-action: pan-y; }
 .cell { position: relative; padding-bottom: 4px; }
 .tile { display: flex; flex-direction: column; width: 100%; text-align: left; }
 .tile:focus-visible, .strip button:focus-visible { outline-offset: -3px; }
@@ -86,7 +124,7 @@ h1.name { display: block; padding: 20px 0 14px; font-size: 2.3rem; line-height: 
 .caption { display: block; padding: 9px 2px 20px; }
 .caption b { display: block; font-weight: 500; }
 .caption span { font-size: .82rem; color: var(--soft); }
-[data-cols='3'] .caption { padding: 7px 0 14px; font-size: .84rem; line-height: 1.25; }
+.cols3 .caption { padding: 7px 0 14px; font-size: .84rem; line-height: 1.25; }
 .count { position: absolute; right: 8px; top: 8px; display: flex; align-items: center; gap: 4px; font-size: .8rem; font-weight: 600; }
 .count .icon { width: 16px; height: 16px; }
 .tick { position: absolute; left: 8px; top: 8px; width: 28px; height: 28px; display: grid; place-items: center; border: 2px solid #fff; border-radius: 50%; background: #0006; color: transparent; }
@@ -104,7 +142,7 @@ nav [aria-current] .icon { stroke-width: 2.3; }
 nav i { position: absolute; top: 0; left: calc(50% + 6px); min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--ink); color: var(--bg); font: 700 12px/19px var(--sans); text-align: center; }
 main:has(> .actions) > nav { display: none; }
 .actions { position: fixed; z-index: 5; inset: auto 0 0; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px calc(10px + var(--safe-b)); background: var(--bar); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: 0 -.5px 0 #8886; }
-.actions button { flex: 1 1 auto; min-height: 50px; padding: 0 9px; background: var(--fill); font-weight: 600; }
+.actions button, .actions .button { flex: 1 1 auto; display: grid; place-items: center; min-height: 50px; padding: 0 9px; background: var(--fill); font-weight: 600; }
 .actions .main { background: var(--ink); }
 .actions button:disabled { opacity: 1; background: var(--fill); color: var(--soft); }
 .toast { position: fixed; z-index: 8; left: 50%; bottom: calc(82px + var(--safe-b)); translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); min-height: 50px; display: flex; align-items: center; padding: 6px 18px; background: var(--ink); color: var(--bg); font-weight: 500; }

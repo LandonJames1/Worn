@@ -5,7 +5,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 // Backs up the dev area through the app, restores it into a separate empty area, and compares everything.
 const DEV = process.env.VITE_API_URL!;
 const EMPTY = process.env.WORN_RESTORE_URL!;
-type Saved = { items: { id: string; name: string | null; photos: { id: string }[] }[] };
+type Saved = { items: { id: string; name: string | null; photos: { id: string }[] }[]; outfits: { id: string }[]; trips: { id: string }[] };
 
 async function helper(request: APIRequestContext, base: string) {
   let token = '';
@@ -21,13 +21,15 @@ async function helper(request: APIRequestContext, base: string) {
     expect(res.ok(), path).toBe(true);
     return res.json();
   };
-  const saved = async (): Promise<Saved> => ({ items: (await get('/export')).items });
+  const saved = async (): Promise<Saved> => { const { items, outfits, trips } = await get('/export'); return { items, outfits, trips }; };
   return {
     get, post, saved,
     empty: async () => {
-      const { items } = await saved();
+      const { items, outfits, trips } = await saved();
+      for (const { id } of outfits) await post('/outfits/delete', { id });
+      for (const { id } of trips) await post('/trips/delete', { id });
       if (items.length) await post('/delete', { itemIds: items.map((i) => i.id) });
-      expect((await saved()).items).toHaveLength(0);
+      expect(await saved()).toEqual({ items: [], outfits: [], trips: [] });
     },
     // A fingerprint of every stored file, so a single changed byte shows up.
     files: async () => Object.fromEntries(await Promise.all((await saved()).items.flatMap((i) => i.photos).map(async ({ id }) => {
@@ -80,12 +82,17 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   const grouped = (await dev.saved()).items.find((i) => i.id === ids[0])!;
   await dev.post(`/photos/${grouped.photos[1].id}/main`, {});
   await dev.post(`/photos/${grouped.photos[2].id}/kind`, { kind: 'label' });
+  const [outfit, trip] = [crypto.randomUUID(), crypto.randomUUID()];
+  await dev.post('/outfits/save', { id: outfit, name: 'Première', itemIds: [ids[4], ids[0]] });
+  await dev.post('/trips/save', { id: trip, destination: 'Québec', startDate: '2027-01-02', endDate: null, outfitIds: [outfit], itemIds: [ids[3], ids[5]] });
+  await dev.post('/trips/pack', { id: trip, itemId: ids[0], packed: true });
   // Replace a photo through the app, so an earlier photo is part of the backup too.
-  await page.getByRole('navigation').getByRole('link', { name: 'Review' }).click();
+  await page.goto('#/review');
   await page.reload();
   await page.getByRole('link', { name: 'Look closer' }).first().click();
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Replace photo' }).click();
+  await page.getByRole('button', { name: 'Photos', exact: true }).click();
+  await page.getByRole('button', { name: 'Replace this photo' }).click();
   await (await chooser).setFiles({ name: 'new.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from(pictures[0], 'base64'), Buffer.from('new')]) });
   await expect(page.getByText('Photo replaced')).toBeVisible({ timeout: 20_000 });
 
@@ -99,6 +106,8 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   await expect(page.getByText(/^Last saved/)).toBeVisible();
   const [before, beforeFiles] = [await dev.saved(), await dev.files()];
   expect(before.items).toHaveLength(6);
+  expect(before.outfits).toMatchObject([{ name: 'Première', itemIds: [ids[4], ids[0]] }]);
+  expect(before.trips).toMatchObject([{ destination: 'Québec', packedIds: [ids[0]] }]);
 
   // Make sure the empty area cannot see the first one's photo files, or matching them would prove nothing.
   for (const item of before.items) {

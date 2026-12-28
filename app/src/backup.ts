@@ -7,7 +7,7 @@ import { ZipWriter, openZip } from './zip';
 // One backup or restore runs at a time, and keeps going if you look at another page.
 export type Job = {
   kind: 'backup' | 'restore'; running: boolean; done: number; total: number;
-  file?: File; items?: number; photos?: number; result?: { restored: number; here: number; failed: string[] }; error?: string;
+  file?: File; items?: number; photos?: number; result?: { restored: number; here: number; failed: string[]; outfits: number; trips: number }; error?: string;
 };
 let job: Job | null = null;
 const watchers = new Set<() => void>();
@@ -76,14 +76,14 @@ export async function openBackup(file: Blob) {
   let closet: Backup;
   try { closet = JSON.parse(text); } catch { throw new Error('This file is not a Worn backup'); }
   if (closet?.app !== 'Worn' || !Array.isArray(closet.items)) throw new Error('This file is not a Worn backup');
-  if (closet.version !== 1) throw new Error('This backup was made by a newer version of the app');
+  if (closet.version !== 1 && closet.version !== 2) throw new Error('This backup was made by a newer version of the app');
   return { closet, read };
 }
 
 // Adds what is missing and leaves everything else alone, so it is safe to run again after a problem.
 export const restoreBackup = ({ closet, read }: Awaited<ReturnType<typeof openBackup>>, reload: () => Promise<void>) =>
   start('restore', closet.items.length, async (step, stopped) => {
-    const result = { restored: 0, here: 0, failed: [] as string[] };
+    const result = { restored: 0, here: 0, failed: [] as string[], outfits: 0, trips: 0 };
     const one = async (item: BackupItem) => {
       const { photos } = await api<{ photos: ({ id: string; done: boolean } & Record<string, string | null>)[] }>('/restore/start', { item });
       if (!photos.length) return false;
@@ -108,6 +108,10 @@ export const restoreBackup = ({ closet, read }: Awaited<ReturnType<typeof openBa
       }
       step();
     });
+    // Outfits and trips point at items, so they wait until every item is back.
+    if (!result.failed.length && !stopped() && (closet.outfits?.length || closet.trips?.length)) {
+      Object.assign(result, await twice(() => api<{ outfits: number; trips: number }>('/restore/plans', { outfits: closet.outfits, trips: closet.trips })));
+    }
     await reload();
     return { result };
   });

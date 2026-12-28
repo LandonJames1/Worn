@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import { api, deleteForever } from './api';
 import type { Item } from './api';
-import { archive } from './closet';
+import { archive, usedIn } from './closet';
 import type { Shared } from './closet';
 import { DetailsSheet, LABEL } from './details';
 import { FIELDS } from '../../shared/lists';
-import { Full, Icon, Sheet, Thumb, message, plural, title } from './ui';
+import { Full, Icon, QuickRow, Sheet, Thumb, message, plural, title } from './ui';
+import type { Quick } from './ui';
 
-export function ItemPage({ item, reload, say, offline, panel, add }: Shared & { item?: Item }) {
+export function ItemPage({ item, closet, reload, say, offline, panel, add }: Shared & { item?: Item }) {
   const [current, setCurrent] = useState(item?.mainPhotoId ?? '');
   const [zoom, setZoom] = useState(false);
   const [editing, setEditing] = useState(false);
   const [versions, setVersions] = useState(false);
+  const [managing, setManaging] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!item) return <div className="empty"><p>That item is no longer here.</p><a className="main" href="#/">Go to closet</a></div>;
 
@@ -50,6 +52,13 @@ export function ItemPage({ item, reload, say, offline, panel, add }: Shared & { 
     say(away ? { text: 'Item archived', undo: () => archive([item.id], false) } : { text: 'Item restored' });
   });
 
+  const removeItem: Quick = { name: 'Delete', icon: 'trash', danger: true, run: () => remove({ itemIds: [item.id] },
+    `${many ? `Delete this item and all ${item.photos.length} photos?` : 'Delete this item and its photo?'}${usedIn(closet, [item.id])}`, true) };
+  // Every photo action lives in one list. Those below "Add photos" apply to the photo on screen.
+  const option = (name: string, run: () => void, danger = false) => (
+    <button key={name} className={danger ? 'danger' : ''} disabled={busy} onClick={() => { setManaging(false); run(); }}>{name}</button>
+  );
+
   return (
     <>
       <button className="stage hero" aria-label="Open full size photo" onClick={() => setZoom(true)}>
@@ -64,44 +73,31 @@ export function ItemPage({ item, reload, say, offline, panel, add }: Shared & { 
         </div>
       )}
       {panel}
-      <div className="pad item">
-        <h1 className="name">{title(item)}</h1>
-        <dl>{FIELDS.map((f) => <div key={f}><dt>{LABEL[f]}</dt><dd className={item[f] ? '' : 'none'}>{item[f] ?? 'Not added'}</dd></div>)}</dl>
-        {canChange && (
-          <>
-            <div className="row">
-              <button className="main wide" onClick={() => setEditing(true)}>Edit details</button>
-              <button disabled={busy} onClick={() => add({ itemId: item.id, kind: 'garment' })}>Add photos</button>
-              <button disabled={busy} onClick={() => add({ itemId: item.id, kind: 'label' })}>Add label photo</button>
-            </div>
-            <h2>This photo</h2>
-            <div className="row">
-              {!main && !label && <button disabled={busy} onClick={() => change(`/photos/${photo.id}/main`, {}, 'Main photo changed')}>Make main photo</button>}
-              <button disabled={busy} onClick={() => add({ replaces: photo.id })}>Replace photo</button>
-              {photo.earlier.length > 0 && <button disabled={busy} onClick={() => setVersions(true)}>Earlier photos</button>}
-              {label
-                ? <button disabled={busy} onClick={() => change(`/photos/${photo.id}/kind`, { kind: 'garment' }, 'No longer marked as a label')}>Not a label</button>
-                : otherGarment && <button disabled={busy} onClick={() => change(`/photos/${photo.id}/kind`, { kind: 'label' }, 'Marked as a label')}>Mark as label</button>}
-              {many && <button disabled={busy} onClick={() => change(`/photos/${photo.id}/split`, {}, 'Photo moved to its own item')}>Split out</button>}
-              {many && <button className="danger" disabled={busy} onClick={() => remove({ photoIds: [photo.id] },
-                photo.earlier.length ? `Delete this photo and the ${plural(photo.earlier.length, 'earlier photo')} it replaced?` : 'Delete this photo?', false)}>Delete photo</button>}
-            </div>
-          </>
-        )}
-        {!offline && (
-          <>
-            <h2>Item</h2>
-            <div className="row">
-              {item.archived
-                ? <button className="main" disabled={busy} onClick={() => putAway(false)}>Restore item</button>
-                : <button disabled={busy} onClick={() => putAway(true)}>Archive item</button>}
-              <button className="danger" disabled={busy} onClick={() => remove({ itemIds: [item.id] },
-                many ? `Delete this item and all ${item.photos.length} photos?` : 'Delete this item and its photo?', true)}>Delete item</button>
-            </div>
-          </>
-        )}
-      </div>
+      <h1 className="mid"><span>{title(item)}</span></h1>
+      {!offline && <QuickRow busy={busy} actions={item.archived ? [
+        { name: 'Restore', icon: 'archive', run: () => void putAway(false) }, removeItem,
+      ] : [
+        { name: 'Edit', icon: 'edit', run: () => setEditing(true) },
+        { name: 'Photos', icon: 'photos', run: () => setManaging(true) },
+        { name: 'Archive', icon: 'archive', run: () => void putAway(true) }, removeItem,
+      ]} />}
+      <dl className="pad">{FIELDS.filter((f) => f !== 'name').map((f) => <div key={f}><dt>{LABEL[f]}</dt><dd className={item[f] ? '' : 'none'}>{item[f] ?? 'Not added'}</dd></div>)}</dl>
       {zoom && <button className="zoom" aria-label="Close photo" onClick={() => setZoom(false)}><Full photo={photo} /><span className="square"><Icon name="x" /></span></button>}
+      {managing && canChange && (
+        <Sheet heading="Photos" close={() => setManaging(false)}>
+          <div className="options">
+            {option('Add photos', () => add({ itemId: item.id, kind: 'garment' }))}
+            {option('Replace this photo', () => add({ replaces: photo.id }))}
+            {photo.earlier.length > 0 && option('Go back to an earlier photo', () => setVersions(true))}
+            {!main && !label && option('Make this the main photo', () => void change(`/photos/${photo.id}/main`, {}, 'Main photo changed'))}
+            {label ? option('This is not a label', () => void change(`/photos/${photo.id}/kind`, { kind: 'garment' }, 'No longer marked as a label'))
+              : otherGarment && option('This is a label', () => void change(`/photos/${photo.id}/kind`, { kind: 'label' }, 'Marked as a label'))}
+            {many && option('Move to its own item', () => void change(`/photos/${photo.id}/split`, {}, 'Photo moved to its own item'))}
+            {many && option('Delete this photo', () => remove({ photoIds: [photo.id] },
+              photo.earlier.length ? `Delete this photo and the ${plural(photo.earlier.length, 'earlier photo')} it replaced?` : 'Delete this photo?', false), true)}
+          </div>
+        </Sheet>
+      )}
       {versions && (
         <Sheet heading="Earlier photos" close={() => setVersions(false)}>
           <p className="hint">Going back to one keeps the photo you have now in this list.</p>

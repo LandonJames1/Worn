@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { GROUPS } from '../../shared/lists';
+import { packingIds } from '../../shared/plans';
 import type { Field, Group } from '../../shared/lists';
+import { usePinch } from './pinch';
 import { api, deleteForever } from './api';
 import type { Closet, Item } from './api';
 import { DetailsSheet, LABEL } from './details';
@@ -10,18 +12,24 @@ import type { View } from './filter';
 import type { Target } from './upload';
 import { Icon, Sheet, Swatch, Tile, message, plural } from './ui';
 
-const COLS_KEY = `worn-columns:${import.meta.env.BASE_URL}`;
-
 export type Toast = { text: string; undo?: () => Promise<unknown> };
 export type Shared = {
-  closet: Closet; reload: () => Promise<void>; say: (t: Toast) => void; offline: boolean;
+  closet: Closet; update: (f: (c: Closet) => Closet) => void; reload: () => Promise<void>; say: (t: Toast) => void; offline: boolean;
   panel: ReactNode; adding: boolean; add: (to?: Target) => void; view: View; setView: (v: View) => void;
 };
+
+// Said before deleting items, so an outfit or trip never loses something by surprise.
+export function usedIn({ outfits, trips }: Closet, ids: string[]) {
+  const has = (list: string[]) => list.some((id) => ids.includes(id));
+  const [o, t] = [outfits.filter((x) => has(x.itemIds)).length, trips.filter((x) => has(packingIds(x, outfits))).length];
+  const parts = [o && plural(o, 'outfit'), t && plural(t, 'trip')].filter(Boolean);
+  return parts.length ? ` This also removes ${ids.length === 1 ? 'it' : 'them'} from ${parts.join(' and ')}.` : '';
+}
 
 export const archive = (itemIds: string[], archived: boolean) => api('/items/archive', { itemIds, archived });
 
 // Picking items, and the actions for what is picked. Only items on screen count, so nothing hidden is ever changed.
-function usePicking({ reload, say }: Shared, visible: Item[], place: 'closet' | 'review' | 'archive') {
+function usePicking({ closet, reload, say }: Shared, visible: Item[], place: 'closet' | 'review' | 'archive') {
   const [picked, setPicked] = useState<string[]>([]);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,7 +45,7 @@ function usePicking({ reload, say }: Shared, visible: Item[], place: 'closet' | 
     <div className="actions" role="toolbar" aria-label="Actions for selected items">
       <button className="danger" disabled={busy} onClick={() => {
         const photos = items.reduce((sum, i) => sum + i.photos.length, 0);
-        if (!confirm(`Delete ${plural(n, 'item')} (${plural(photos, 'photo')})? This cannot be undone.`)) return;
+        if (!confirm(`Delete ${plural(n, 'item')} (${plural(photos, 'photo')})?${usedIn(closet, items.map((i) => i.id))} This cannot be undone.`)) return;
         void act(async () => { await deleteForever({ itemIds: items.map((i) => i.id) }); setPicked([]); await reload(); });
       }}>Delete</button>
       {place === 'archive' && <button className="main" disabled={busy} onClick={() => act(async () => {
@@ -90,7 +98,7 @@ function PickGrid({ items, pick, offline }: { items: Item[]; pick: Pick; offline
   return (
     <>
       {!offline && pick.head()}
-      <div className="grid" data-cols="3">
+      <div className="grid cols3">
         {items.map((item) => (
           <div className="cell" key={item.id}>
             <Tile item={item} picking={!offline} picked={pick.picked.includes(item.id)} caption={false}
@@ -166,17 +174,13 @@ function FilterSheet({ items, view, setView, close }: { items: Item[]; view: Vie
   );
 }
 
-export function ClosetPage(props: Shared) {
-  const { closet, offline, view, setView } = props;
-  const [selecting, setSelecting] = useState(false);
+// Search, filters, and the clothes themselves. Used by the closet, and for choosing items for outfits and trips.
+export function Browser({ items, view, setView, bar, extra, picked, onTap }: {
+  items: Item[]; view: View; setView: (v: View) => void; bar?: ReactNode; extra?: ReactNode; picked?: string[]; onTap: (id: string) => void;
+}) {
   const [filtering, setFiltering] = useState(false);
-  const [cols, setCols] = useState(() => Number(localStorage.getItem(COLS_KEY)) || 4);
-  const kept = closet.items.filter((i) => !i.archived);
-  const typed = kept.filter((i) => i.type);
-  const waiting = kept.length - typed.length;
-  const shown = typed.filter((i) => matches(i, view));
-  const pick = usePicking(props, shown, 'closet');
-  const picking = selecting && !offline && typed.length > 0;
+  const cols = usePinch();
+  const shown = items.filter((i) => matches(i, view));
   const names = Object.keys(GROUPS) as Group[];
   const on = filtersOn(view);
   const chip = (label: string, remove: () => void) => (
@@ -184,64 +188,72 @@ export function ClosetPage(props: Shared) {
   );
   return (
     <>
-      <h1><span>Closet</span><small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
-      {props.panel}
-      {typed.length > 0 && (
-        <>
-          {picking ? pick.head(() => setSelecting(false)) : <form className="finder" role="search" onSubmit={(e) => { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); }}>
-            <div className="search"><Icon name="search" />
-              <input type="search" enterKeyHint="search" autoComplete="off" autoCorrect="off" aria-label="Search your closet" placeholder="Search"
-                value={view.text} onChange={(e) => setView({ ...view, text: e.target.value })} />
-              {view.text && <button type="button" className="square" aria-label="Clear search" onClick={() => setView({ ...view, text: '' })}><Icon name="x" /></button>}
-            </div>
-            <button type="button" className={`filter${on ? ' on' : ''}`} aria-label={on ? `Filter, ${on} on` : 'Filter'} onClick={() => setFiltering(true)}><Icon name="filter" />Filter{on > 0 && ` ${on}`}</button>
-            {!offline && <button type="button" className="filter" onClick={() => setSelecting(true)}>Select</button>}
-          </form>}
-          <div className="chips" role="group" aria-label="Kind of clothing">
-            <button aria-pressed={!view.group} onClick={() => setView({ ...view, group: null })}>All</button>
-            {names.filter((g) => g === view.group || typed.some((i) => groupOf(i) === g)).map((g) => (
-              <button key={g} aria-pressed={view.group === g} onClick={() => setView({ ...view, group: g })}>{g}</button>
-            ))}
+      {bar || (
+        <form className="finder" role="search" onSubmit={(e) => { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); }}>
+          <div className="search"><Icon name="search" />
+            <input type="search" enterKeyHint="search" autoComplete="off" autoCorrect="off" aria-label="Search your closet" placeholder="Search"
+              value={view.text} onChange={(e) => setView({ ...view, text: e.target.value })} />
+            {view.text && <button type="button" className="square" aria-label="Clear search" onClick={() => setView({ ...view, text: '' })}><Icon name="x" /></button>}
           </div>
-          {on > 0 && (
-            <div className="chips" role="group" aria-label="Filters in use">
-              {FACETS.flatMap((f) => view[f].map((x) => chip(f === 'size' ? `Size ${x}` : f === 'pattern' && x === 'Other' ? 'Other pattern' : x, () => setView({ ...view, [f]: flip(view[f], x) }))))}
-              {view.missing.map((f) => chip(missingLabel(f), () => setView({ ...view, missing: flip(view.missing, f) })))}
-            </div>
-          )}
-          <div className="tools">
-            <span aria-live="polite">{narrowed(view) ? `${shown.length} of ${plural(typed.length, 'item')}` : 'Items per row'}</span>
-            <div className="segments" role="group" aria-label="Items per row">
-              {[2, 3, 4].map((n) => (
-                <button key={n} aria-pressed={cols === n} onClick={() => { setCols(n); localStorage.setItem(COLS_KEY, String(n)); }}>{n}</button>
-              ))}
-            </div>
-          </div>
-          {!shown.length && <div className="empty"><p>Nothing in your closet matches.</p><button className="main" onClick={() => setView(EVERYTHING)}>Show everything</button></div>}
-        </>
+          <button type="button" className={`filter${on ? ' on' : ''}`} aria-label={on ? `Filter, ${on} on` : 'Filter'} onClick={() => setFiltering(true)}><Icon name="filter" />Filter{on > 0 && ` ${on}`}</button>
+          {extra}
+        </form>
       )}
-      {!typed.length && waiting > 0 && !props.adding && (
-        <div className="empty"><p>{plural(waiting, 'new item')} {waiting === 1 ? 'needs' : 'need'} a type before showing up here.</p><a className="main" href="#/review">Review</a></div>
+      <div className="chips" role="group" aria-label="Kind of clothing">
+        <button aria-pressed={!view.group} onClick={() => setView({ ...view, group: null })}>All</button>
+        {names.filter((g) => g === view.group || items.some((i) => groupOf(i) === g)).map((g) => (
+          <button key={g} aria-pressed={view.group === g} onClick={() => setView({ ...view, group: g })}>{g}</button>
+        ))}
+      </div>
+      {on > 0 && (
+        <div className="chips" role="group" aria-label="Filters in use">
+          {FACETS.flatMap((f) => view[f].map((x) => chip(f === 'size' ? `Size ${x}` : f === 'pattern' && x === 'Other' ? 'Other pattern' : x, () => setView({ ...view, [f]: flip(view[f], x) }))))}
+          {view.missing.map((f) => chip(missingLabel(f), () => setView({ ...view, missing: flip(view.missing, f) })))}
+        </div>
       )}
-      {!kept.length && !props.adding && (
-        <div className="empty"><p>Your closet is empty.{!offline && ' Choose as many photos as you like, all at once.'}</p>
-          {!offline && <button className="main" onClick={() => props.add()}>Add photos</button>}</div>
-      )}
-      {names.map((name) => ({ name, items: shown.filter((i) => groupOf(i) === name) })).filter((s) => s.items.length).map(({ name, items }, s) => (
+      <p className="found" aria-live="polite">{narrowed(view) && `${shown.length} of ${plural(items.length, 'item')}`}</p>
+      {!shown.length && <div className="empty"><p>Nothing in your closet matches.</p><button className="main" onClick={() => setView(EVERYTHING)}>Show everything</button></div>}
+      {names.map((name) => ({ name, items: shown.filter((i) => groupOf(i) === name) })).filter((s) => s.items.length).map(({ name, items: list }, s) => (
         <section key={name}>
-          <h2 className="section"><span>{name}</span><small>{items.length}</small></h2>
-          <div className="grid" data-cols={cols}>
-            {items.map((item, i) => (
-              <Tile key={item.id} item={item} lead={cols === 2 && s === 0 && i === 0 && items.length % 2 === 1} caption={cols < 4}
-                picking={picking} picked={pick.picked.includes(item.id)}
-                onClick={() => (picking ? pick.toggle(item.id) : void (location.hash = `#/item/${item.id}`))} />
+          <h2 className="section"><span>{name}</span><small>{list.length}</small></h2>
+          <div className={`grid cols${cols}`}>
+            {list.map((item, i) => (
+              <Tile key={item.id} item={item} lead={cols === 2 && s === 0 && i === 0 && list.length % 2 === 1} caption={cols < 4}
+                picking={!!picked} picked={picked?.includes(item.id)} onClick={() => onTap(item.id)} />
             ))}
           </div>
         </section>
       ))}
+      {filtering && <FilterSheet items={items} view={view} setView={setView} close={() => setFiltering(false)} />}
+    </>
+  );
+}
+
+export const inCloset = (closet: Closet) => closet.items.filter((i) => i.type && !i.archived);
+
+export function ClosetPage(props: Shared) {
+  const { closet, offline, view, setView } = props;
+  const [selecting, setSelecting] = useState(false);
+  const typed = inCloset(closet);
+  const waiting = closet.items.filter((i) => !i.type && !i.archived).length;
+  const pick = usePicking(props, typed.filter((i) => matches(i, view)), 'closet');
+  const picking = selecting && !offline && typed.length > 0;
+  return (
+    <>
+      <h1><span>Closet</span><small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
+      {props.panel}
+      {waiting > 0 && !picking && <a className="banner" href="#/review"><span><b>{plural(waiting, 'new item')}</b> to review</span><Icon name="right" /></a>}
+      {typed.length > 0 && (
+        <Browser items={typed} view={view} setView={setView} bar={picking && pick.head(() => setSelecting(false))} picked={picking ? pick.picked : undefined}
+          extra={!offline && <button type="button" className="filter" onClick={() => setSelecting(true)}>Select</button>}
+          onTap={(id) => (picking ? pick.toggle(id) : void (location.hash = `#/item/${id}`))} />
+      )}
+      {!typed.length && !waiting && !props.adding && (
+        <div className="empty"><p>Your closet is empty.{!offline && ' Choose as many photos as you like, all at once.'}</p>
+          {!offline && <button className="main" onClick={() => props.add()}>Add photos</button>}</div>
+      )}
       {picking && pick.bar}
       {pick.sheet}
-      {filtering && <FilterSheet items={typed} view={view} setView={setView} close={() => setFiltering(false)} />}
     </>
   );
 }

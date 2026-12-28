@@ -7,6 +7,7 @@ import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCom
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { CHOICES, FIELDS, TEXT_LIMIT } from '../shared/lists';
 import type { Field } from '../shared/lists';
+import type { Outfit, Plans, Trip } from '../shared/plans';
 import type { Backup, BackupItem, BackupPhoto } from '../shared/backup';
 
 const BUCKET = 'photos';
@@ -178,6 +179,33 @@ const fixMain = (db: Db, itemIds: string[]) => db.query(
       select 1 from photos p where p.id = i.main_photo_id and p.item_id = i.id and p.id not in ${REPLACED}
          and (p.kind = 'garment' or not exists (select 1 from photos g where g.item_id = i.id and g.kind = 'garment')))`, [itemIds]);
 
+// Outfits and trips. An item that was grouped into another is shown as the item it became part of,
+// so undoing "Same item" also puts outfits and trips back as they were.
+async function plans(): Promise<Plans> {
+  const [merged, outfits, trips] = await Promise.all([
+    pool.query('select id, merged_into from items where merged_into is not null'),
+    pool.query(
+      `select id, name, to_json(created_at) #>> '{}' as "createdAt",
+              array(select item_id::text from outfit_items where outfit_id = o.id order by position, item_id) as "itemIds"
+         from outfits o order by created_at desc, id`),
+    pool.query(
+      `select id, destination, start_date::text as "startDate", end_date::text as "endDate", to_json(created_at) #>> '{}' as "createdAt",
+              array(select outfit_id::text from trip_outfits where trip_id = t.id order by position, outfit_id) as "outfitIds",
+              array(select item_id::text from trip_items where trip_id = t.id order by position, item_id) as "itemIds",
+              array(select item_id::text from trip_packed where trip_id = t.id order by item_id) as "packedIds"
+         from trips t order by created_at desc, id`),
+  ]);
+  const into = new Map<string, string>(merged.rows.map((r) => [r.id, r.merged_into]));
+  const now = (ids: string[]) => [...new Set(ids.map((id) => {
+    while (into.has(id)) id = into.get(id)!;
+    return id;
+  }))];
+  return {
+    outfits: outfits.rows.map((o) => ({ ...o, itemIds: now(o.itemIds) })),
+    trips: trips.rows.map((t) => ({ ...t, itemIds: now(t.itemIds), packedIds: now(t.packedIds).sort() })),
+  };
+}
+
 app.get('/items', async (c) => {
   const { rows } = await pool.query(
     `select i.id, i.name, i.type, i.color, i.pattern, i.brand, i.size, i.material, i.main_photo_id as "mainPhotoId",
@@ -204,7 +232,7 @@ app.get('/items', async (c) => {
     chains.sort((a, b) => place(a) - place(b));
     item.photos = await Promise.all(chains.map(async ([p, ...earlier]) => ({ ...(await view(p)), earlier: await Promise.all(earlier.map(view)) })));
   }
-  return c.json({ items: rows, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES } });
+  return c.json({ items: rows, ...(await plans()), storage: { used: u.used, limit: STORAGE_LIMIT_BYTES } });
 });
 
 app.get('/photos/:id/url', async (c) => {
@@ -525,7 +553,7 @@ app.get('/export', async (c) => {
        from items i join photos p on p.item_id = i.id and p.uploaded_at is not null
       where i.merged_into is null
       group by i.id order by i.created_at, i.id`);
-  return c.json({ app: 'Worn', version: 1, savedAt: new Date().toISOString(), items: rows } satisfies Backup);
+  return c.json({ app: 'Worn', version: 2, savedAt: new Date().toISOString(), items: rows, ...(await plans()) } satisfies Backup);
 });
 
 // Reads one item from a backup, or gives null if anything about it is not as expected.
@@ -594,6 +622,113 @@ app.post('/restore/finish', async (c) => {
     return now.length;
   });
   return c.json({ photos: restored });
+});
+
+const idList = (v: unknown, most: number): string[] | null =>
+  (Array.isArray(v) && v.length <= most && v.every(isUuid) ? [...new Set(v as string[])] : null);
+const isDay = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v));
+const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+function readOutfit(v: unknown): Omit<Outfit, 'createdAt'> | null {
+  const o = (v ?? {}) as Outfit;
+  const itemIds = idList(o.itemIds, 100);
+  if (!isUuid(o.id) || !itemIds || (o.name != null && typeof o.name !== 'string') || text(o.name).length > TEXT_LIMIT) return null;
+  return { id: o.id, name: text(o.name) || null, itemIds };
+}
+function readTrip(v: unknown): Omit<Trip, 'createdAt' | 'packedIds'> | null {
+  const t = (v ?? {}) as Trip;
+  const [itemIds, outfitIds] = [idList(t.itemIds, 1000), idList(t.outfitIds, 200)];
+  const destination = text(t.destination);
+  if (!isUuid(t.id) || !itemIds || !outfitIds || !destination || destination.length > TEXT_LIMIT) return null;
+  if (!isDay(t.startDate) || !isDay(t.endDate) || (t.startDate && t.endDate && t.endDate < t.startDate)) return null;
+  return { id: t.id, destination, startDate: t.startDate, endDate: t.endDate, itemIds, outfitIds };
+}
+
+// Links in a list, in order. Anything deleted in the meantime is left out. Names are fixed here, never from a request.
+const link = (db: Db, table: string, owner: string, column: string, source: string, id: string, ids: string[]) => db.query(
+  `insert into ${table} (${owner}, ${column}, position)
+   select $1, x.id, x.n from unnest($2::uuid[]) with ordinality as x(id, n) join ${source} s on s.id = x.id
+   on conflict do nothing`, [id, ids]);
+
+async function saveOutfit(db: Db, o: Omit<Outfit, 'createdAt'>) {
+  await db.query('insert into outfits (id, name) values ($1, $2) on conflict (id) do update set name = excluded.name, updated_at = now()', [o.id, o.name]);
+  await db.query('delete from outfit_items where outfit_id = $1', [o.id]);
+  await link(db, 'outfit_items', 'outfit_id', 'item_id', 'items', o.id, o.itemIds);
+}
+async function saveTrip(db: Db, t: Omit<Trip, 'createdAt' | 'packedIds'>) {
+  await db.query(
+    `insert into trips (id, destination, start_date, end_date) values ($1, $2, $3, $4)
+     on conflict (id) do update set destination = excluded.destination, start_date = excluded.start_date, end_date = excluded.end_date, updated_at = now()`,
+    [t.id, t.destination, t.startDate, t.endDate]);
+  await db.query('delete from trip_outfits where trip_id = $1', [t.id]);
+  await db.query('delete from trip_items where trip_id = $1', [t.id]);
+  await link(db, 'trip_outfits', 'trip_id', 'outfit_id', 'outfits', t.id, t.outfitIds);
+  await link(db, 'trip_items', 'trip_id', 'item_id', 'items', t.id, t.itemIds);
+}
+
+app.post('/outfits/save', async (c) => {
+  const outfit = readOutfit(await readBody(c));
+  if (!outfit?.itemIds.length) return fail(c, 400, 'Pick at least one item');
+  await transaction((db) => saveOutfit(db, outfit));
+  return c.json({ id: outfit.id });
+});
+app.post('/trips/save', async (c) => {
+  const trip = readTrip(await readBody(c));
+  if (!trip) return fail(c, 400, 'Check the destination and dates');
+  await transaction((db) => saveTrip(db, trip));
+  return c.json({ id: trip.id });
+});
+// Deleting an outfit or trip never deletes clothes.
+for (const table of ['outfits', 'trips']) {
+  app.post(`/${table}/delete`, async (c) => {
+    const { id } = await readBody(c);
+    if (!isUuid(id)) return fail(c, 400, 'Nothing to delete');
+    await pool.query(`delete from ${table} where id = $1`, [id]);
+    return c.json({ ok: true });
+  });
+}
+app.post('/trips/pack', async (c) => {
+  const { id, itemId, packed } = await readBody(c);
+  if (!isUuid(id) || !isUuid(itemId) || typeof packed !== 'boolean') return fail(c, 400, 'Nothing to change');
+  // Unpacking also covers anything that was grouped into this item after it was packed.
+  if (packed) {
+    await pool.query(
+      `insert into trip_packed (trip_id, item_id) select t.id, i.id from trips t, items i where t.id = $1 and i.id = $2 on conflict do nothing`, [id, itemId]);
+  } else {
+    await pool.query(
+      `with recursive same as (select $2::uuid as id union select i.id from items i join same s on i.merged_into = s.id)
+       delete from trip_packed where trip_id = $1 and item_id in (select id from same)`, [id, itemId]);
+  }
+  return c.json({ ok: true });
+});
+
+// Runs after items are restored. Outfits and trips that are still here are left alone.
+app.post('/restore/plans', async (c) => {
+  const body = await readBody(c);
+  const list = (v: unknown) => (Array.isArray(v) && v.length <= 5000 ? v : []);
+  const outfits = list(body.outfits).map((raw) => ({ raw, plan: readOutfit(raw) }));
+  const trips = list(body.trips).map((raw) => ({ raw, plan: readTrip(raw), packed: idList(raw?.packedIds, 1000) }));
+  const date = (d: unknown) => typeof d === 'string' && !Number.isNaN(Date.parse(d));
+  if (![...outfits, ...trips].every((x) => x.plan && date(x.raw.createdAt)) || !trips.every((t) => t.packed)) return fail(c, 400, 'An outfit or trip in the backup is damaged');
+  const restored = await transaction(async (db) => {
+    const count = { outfits: 0, trips: 0 };
+    const isHere = async (table: 'outfits' | 'trips', id: string) => (await db.query(`select 1 from ${table} where id = $1`, [id])).rows.length > 0;
+    for (const { raw, plan } of outfits) {
+      if (await isHere('outfits', plan!.id)) continue;
+      await saveOutfit(db, plan!);
+      await db.query('update outfits set created_at = $2 where id = $1', [plan!.id, raw.createdAt]);
+      count.outfits++;
+    }
+    for (const { raw, plan, packed } of trips) {
+      if (await isHere('trips', plan!.id)) continue;
+      await saveTrip(db, plan!);
+      await db.query('update trips set created_at = $2 where id = $1', [plan!.id, raw.createdAt]);
+      await db.query('insert into trip_packed (trip_id, item_id) select $1, id from items where id = any($2::uuid[]) on conflict do nothing', [plan!.id, packed]);
+      count.trips++;
+    }
+    return count;
+  });
+  return c.json(restored);
 });
 
 export default app;

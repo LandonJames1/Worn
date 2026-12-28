@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { signOut } from './api';
 import { clearJob, makeBackup, openBackup, restoreBackup, useJob } from './backup';
 import type { Shared } from './closet';
-import { message, plural } from './ui';
+import { COLUMNS, saveColumns, savedColumns } from './pinch';
+import { Icon, message, plural } from './ui';
 
 declare const __VERSION__: string;
 const mb = (n: number) => (n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
@@ -30,6 +31,8 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
   const job = useJob();
   const input = useRef<HTMLInputElement>(null);
   const [last, setLast] = useState(() => localStorage.getItem(LAST_KEY));
+  const [cols, setCols] = useState(savedColumns);
+  const archived = closet.items.filter((i) => i.archived).length;
   const busy = offline || adding || !!job?.running;
 
   const choose = async (file: File) => {
@@ -48,8 +51,9 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
     <>
       <h1><span>Settings</span></h1>
       <div className="pad item">
+        <a className="line" href="#/archive"><span>Archive</span><span>{archived}<Icon name="right" /></span></a>
         <h2>Backup</h2>
-        <p>A backup is one file with every item, detail, and photo, including your archive. Keep it somewhere other than this phone, such as iCloud Drive.</p>
+        <p>A backup is one file with every item, detail, photo, outfit, and trip, including your archive. Keep it somewhere other than this phone, such as iCloud Drive.</p>
         <p className="hint">{last ? `Last saved ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}.` : 'No backup has been saved from this device yet.'}</p>
         {job && (
           <section className="progress job" aria-live="polite">
@@ -58,7 +62,7 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
             {job.file && <p><b>Backup ready: {plural(job.items!, 'item')}, {plural(job.photos!, 'photo')}, {mb(job.file.size)}</b></p>}
             {job.result && (
               <>
-                <p><b>Restored {plural(job.result.restored, 'item')}.</b>{job.result.here > 0 && <span>{plural(job.result.here, 'item')} already here</span>}</p>
+                <p><b>Restored {plural(job.result.restored, 'item')}.</b>{job.result.outfits + job.result.trips > 0 && <span>{plural(job.result.outfits, 'outfit')} and {plural(job.result.trips, 'trip')} too</span>}{job.result.here > 0 && <span>{plural(job.result.here, 'item')} already here</span>}</p>
                 {job.result.failed.length > 0 && <p role="alert">{plural(job.result.failed.length, 'item')} could not be restored: {job.result.failed[0]}. Choose the same file again to retry.</p>}
               </>
             )}
@@ -81,6 +85,11 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
           e.target.value = '';
           if (file) void choose(file);
         }} />
+        <h2>Items per row</h2>
+        <p>Pinch with two fingers in your closet, or choose here.</p>
+        <div className="segments" role="group" aria-label="Items per row">
+          {COLUMNS.map((n) => <button key={n} aria-pressed={cols === n} onClick={() => { setCols(n); saveColumns(n); }}>{n}</button>)}
+        </div>
         <h2>Photo storage</h2>
         <p>{mb(closet.storage.used)} of {mb(closet.storage.limit)} used</p>
         <h2>App</h2>

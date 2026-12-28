@@ -6,16 +6,21 @@ import type { Part } from './cutout';
 import { COLORS } from '../../shared/lists';
 
 const ICONS = {
-  plus: 'M12 4v16M4 12h16', x: 'm6 6 12 12M18 6 6 18', check: 'm5 12 5 5 9-10', 
+  plus: 'M12 4v16M4 12h16', x: 'm6 6 12 12M18 6 6 18', check: 'm5 12 5 5 9-10', right: 'm9 5 7 7-7 7', 
   closet: 'M9.5 6.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M12 10.5 2.8 17c-.8.6-.4 2 .7 2h17c1.1 0 1.5-1.4.7-2z',
   review: 'M4 6.5 5.5 8 8 5M4 12.5 5.5 14 8 11M4 18.5 5.5 20 8 17M12 6.5h8M12 12.5h8M12 18.5h8',
   archive: 'M3 4h18v5H3zM5 9v11h14V9M9.5 13h5',
   settings: 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
   stack: 'M6 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM8 4h10a2 2 0 0 1 2 2v10',
+  outfits: 'M8 3 3 6l1.5 4L7 9v3h10V9l2.5 1L21 6l-5-3a4 4 0 0 1-8 0zM8 15v6M16 15v6M8 15h8M12 15v6',
+  trips: 'M4 8h16v12H4zM9 8V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M8.5 8v12M15.5 8v12',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', photos: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   search: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l5 5', filter: 'M4 7h16M7 12h10M10 17h4',
   expand: 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
 };
-export const Icon = ({ name }: { name: keyof typeof ICONS }) => (
+export type IconName = keyof typeof ICONS;
+export const Icon = ({ name }: { name: IconName }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>
 );
 
@@ -79,7 +84,7 @@ export function Tile({ item, picking, picked, onClick, lead, caption = true }: {
   const facts = [item.name && item.type && describe(item), item.brand, item.size].filter(Boolean).join(', ');
   const n = item.photos.length;
   return (
-    <button className={`tile${lead ? ' lead' : ''}`} aria-pressed={picking ? !!picked : undefined}
+    <button data-id={item.id} className={`tile${lead ? ' lead' : ''}`} aria-pressed={picking ? !!picked : undefined}
       aria-label={`${title(item)}, ${plural(n, 'photo')}`} onClick={onClick}>
       <span className="stage">
         <Thumb photo={mainPhoto(item)} />
@@ -90,6 +95,14 @@ export function Tile({ item, picking, picked, onClick, lead, caption = true }: {
     </button>
   );
 }
+
+// One row of equal buttons, used on item, outfit, and trip pages.
+export type Quick = { name: string; icon: IconName; run: () => void; danger?: boolean };
+export const QuickRow = ({ actions, busy }: { actions: Quick[]; busy?: boolean }) => (
+  <div className="quick">
+    {actions.map((a) => <button key={a.name} className={a.danger ? 'danger' : ''} disabled={busy} onClick={a.run}><Icon name={a.icon} /><span>{a.name}</span></button>)}
+  </div>
+);
 
 export function Sheet({ heading, close, children, foot }: { heading: string; close: () => void; children: ReactNode; foot?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);

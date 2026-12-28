@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/unknown'],
   ];
   for (const [path, body] of calls) {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -284,6 +284,42 @@ test('restoring refuses damaged items and never touches what is here', async () 
     expect((await call('/restore/start', { item: bad })).status).toBe(400);
   }
 }, 30_000);
+
+test('outfits and trips follow items as they are grouped, undone, and deleted', async () => {
+  const photos = [await upload(), await upload(), await upload()];
+  const all = await items();
+  const [a, b, c] = photos.map((p) => all.find((i) => i.photos.some((x) => x.id === p))!.id);
+  type Plan = { outfits: { id: string; name: string | null; itemIds: string[] }[]; trips: { id: string; destination: string; startDate: string | null; outfitIds: string[]; itemIds: string[]; packedIds: string[] }[] };
+  const [outfit, trip] = [crypto.randomUUID(), crypto.randomUUID()];
+  const now = async () => {
+    const p = await (await call('/items')).json() as Plan;
+    return { outfit: p.outfits.find((x) => x.id === outfit), trip: p.trips.find((x) => x.id === trip) };
+  };
+  const ok = async (path: string, body: unknown, status = 200) => expect((await call(path, body)).status, path).toBe(status);
+  await ok('/outfits/save', { id: outfit, name: ' Dinner ', itemIds: [c, a, b, crypto.randomUUID()] });
+  await ok('/outfits/save', { id: outfit, name: '', itemIds: [] }, 400);
+  await ok('/trips/save', { id: trip, destination: 'Rome', startDate: '2027-02-01', endDate: '2027-02-05', outfitIds: [outfit], itemIds: [b] });
+  for (const bad of [{ destination: ' ' }, { startDate: '2027-02-30' }, { endDate: '2027-01-01' }, { itemIds: 'x' }]) {
+    await ok('/trips/save', { id: trip, destination: 'Rome', startDate: '2027-02-01', endDate: null, outfitIds: [], itemIds: [], ...bad }, 400);
+  }
+  await ok('/trips/pack', { id: trip, itemId: b, packed: true });
+  expect(await now()).toMatchObject({ outfit: { name: 'Dinner', itemIds: [c, a, b] }, trip: { startDate: '2027-02-01', itemIds: [b], packedIds: [b] } });
+
+  const { undoId } = await (await call('/items/group', { itemIds: [a, b] })).json() as { undoId: string };
+  expect(await now()).toMatchObject({ outfit: { itemIds: [c, a] }, trip: { itemIds: [a], packedIds: [a] } });
+  await ok(`/groupings/${undoId}/undo`, {});
+  expect(await now()).toMatchObject({ outfit: { itemIds: [c, a, b] }, trip: { itemIds: [b], packedIds: [b] } });
+
+  await call('/items/group', { itemIds: [a, b] });
+  await ok('/trips/pack', { id: trip, itemId: a, packed: false });
+  expect((await now()).trip!.packedIds).toEqual([]);
+  await call('/delete', { itemIds: [a] });
+  expect(await now()).toMatchObject({ outfit: { itemIds: [c] }, trip: { itemIds: [] } });
+  await ok('/outfits/delete', { id: outfit });
+  expect((await now()).trip!.outfitIds).toEqual([]);
+  await ok('/trips/delete', { id: trip });
+  expect(await itemOf(photos[2])).toBeDefined();
+}, 40_000);
 
 test('signing out ends the session', async () => {
   const { token: t } = await (await call('/sign-in', { email, password }, '')).json() as { token: string };
