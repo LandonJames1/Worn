@@ -46,7 +46,7 @@ export function useNear() {
   const [near, setNear] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const watch = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setNear(true); watch.disconnect(); } }, { rootMargin: '800px' });
+    const watch = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setNear(true); watch.disconnect(); } }, { root: box.current!.closest('.talk'), rootMargin: '800px' });
     watch.observe(box.current!);
     return () => watch.disconnect();
   }, []);

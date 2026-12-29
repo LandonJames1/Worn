@@ -96,8 +96,8 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   const liked = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Add outfit photos' }).click();
   await (await liked).setFiles([1, 2].map((n) => ({ name: `${n}.png`, mimeType: 'image/png', buffer: Buffer.from(pictures[n], 'base64') })));
-  await expect(page.getByText('2 of 20')).toBeVisible({ timeout: 20_000 });
-  await dev.post('/looks/note', { id: (await dev.saved()).looks[0].id, note: 'The café look' });
+  await expect(page.getByText('2 of 60')).toBeVisible({ timeout: 20_000 });
+  await dev.post('/looks/note', { id: (await dev.saved()).looks[0].id, note: 'The café look', groups: ['Été', 'Fancy'] });
   // Replace a photo through the app, so an earlier photo is part of the backup too.
   await page.goto('#/review');
   await page.reload();

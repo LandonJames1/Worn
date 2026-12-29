@@ -14,7 +14,7 @@ export type Version = { id: string; kind: 'garment' | 'label'; width: number | n
 // Anything that can be shown as a photo.
 export type Shown = Omit<Version, 'kind'>;
 // A photo of an outfit the owner likes. It is not part of the closet.
-export type Look = Shown & { note: string | null };
+export type Look = Shown & { note: string | null; groups: string[] };
 export type Photo = Version & { earlier: Version[] };
 export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[]; suggestion?: Suggestion | null; guess?: Pick<Suggestion, 'brand' | 'material'> | null; toAsk?: string[]; news?: boolean };
 export type Closet = { items: Item[]; storage: { used: number; limit: number }; ai?: { ready: boolean; spent: number; limit: number }; style: Style; looks: Look[] } & Plans;

@@ -44,12 +44,13 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Claude may cost up to $5 a month, and as little as possible. Use the cheapest model that does the job: Claude Haiku 5.5 for details, and one step up, Claude Sonnet 5.6, for the chat.
 - Chats are not saved. A chat lasts until New chat is tapped or the app closes.
 - In the chat Claude only suggests. Nothing is saved, changed, or archived until the owner taps.
-- My style is in Settings: height, weight, build, top, pants, and shoe sizes (no age), preferences in their own words, and up to 20 photos of outfits they like, each with an optional note. All optional. It is sent to Anthropic with each chat message.
+- My style is in Settings: height, weight, build, top, pants, and shoe sizes (no age), preferences in their own words, and up to 60 photos of outfits they like, each with an optional note. Those photos can be sorted into groups the owner names, such as Summer outfits or Fancy, and one photo can be in several. Claude uses a group's photos when they fit what is asked. All optional. It is sent to Anthropic with each chat message.
 - Outfit photos come from the camera roll. There is no Pinterest connection.
 - When the owner says something lasting about their taste in the chat, Claude offers a button that adds it to their preferences. Nothing is added without a tap.
 - My style is included in backups.
 - When Claude suggests buying something in the chat, a Show photos button under it finds up to 3 real examples from stores, with the store's name, and the price when the store lists it. Tapping one opens the store. Nothing is looked up, or paid for, until the tap.
-- An outfit is shown as one picture, laid out as if worn: tops over bottoms over shoes, jackets on top, hats above, bags and other things beside. It replaces the separate photos in the outfits list, trips, and Claude's outfit suggestions, and shows while building an outfit. An opened outfit has a large picture with a Jacket on / Jacket off switch, and the separate photos below it. Pieces may cover each other here. The layout is automatic, with no moving or resizing by hand for now. Samples are in `design/outfit-view/`.
+- An outfit is shown as one picture, laid out as if worn: tops over bottoms over shoes, jackets on top, hats above, bags and other things beside. It replaces the separate photos in the outfits list, trips, and Claude's outfit suggestions, and shows while building an outfit. An opened outfit has a large picture with one button that takes the jacket off or puts it back on, and the separate photos below it. Pieces may cover each other here. The layout is automatic, with no moving or resizing by hand for now. Samples are in `design/outfit-view/`.
+- Not every outfit needs a jacket. Claude adds one only when the weather, occasion, or look calls for it, and the jacket button only shows when there is one over a top. Claude adds accessories from the closet whenever they suit the outfit.
 - Those photos are found with Claude's own web search, on the same key. The owner does not want another service, account, or key added.
 - The owner dislikes using an outside weather service. Open-Meteo stays for now, but it has to be changed later. One option is Claude's web search, at about 1 to 3 cents a lookup and less exact. Ask before choosing.
 - Long-term goal: the app should help me dress better, not just track my closet.
@@ -165,7 +166,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - Outfits: name, and the items in each
 - Trips: dates, destination, and chosen outfits and items
 - Style: one row with what the owner says about themselves
-- Looks: photos of outfits they like, with a note. The photo is in Photos, without an item
+- Looks: photos of outfits they like, with a note and the names of their groups. A group exists as long as a photo is in it. The photo is in Photos, without an item
 - Packing list: worked out from the trip's outfits and items. Only the checked items are stored
 
 ## Technical notes
@@ -210,6 +211,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Store pages come from a search, so the server only opens ordinary public https addresses and checks every redirect. Some stores refuse, and are skipped. The phone loads the photos straight from the stores, without saying where from. They are never saved.
 - Claude can look up the weather for any city and dates while it answers, up to 4 times per message. Days within about two weeks get the forecast. Later days get what those dates were like in the last three years, from Open-Meteo's past weather. Each lookup adds a turn, which costs extra.
 - Saving a trip plan for a trip that is already saved only adds to it. Its name, dates, and packed items stay.
+- Each sheet of 6 outfits they like adds about half a cent to the first message of a chat, so 60 photos add about 4 to 5 cents.
 - Outfits they like are drawn 6 to a sheet, labeled "Look 1" and so on, and reused like the closet sheets. What is written in My style is sent fresh each time, so editing it does not make the closet cost full price again.
 - The same photo can be in the closet and in My style, because it gets a different id in each.
 - Restoring My style from a backup only fills blanks and adds missing photos.
@@ -219,6 +221,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - `VERSION` in `api/claude.ts` goes up when a question improves. Every item is then asked about once more, at a few cents for the whole closet. Dismissed suggestions stay dismissed until then.
 - Neon's free plan allows 10 branches, and all 10 are in use. An old backup branch has to go before a new one can be made. Ask first. Until then, `node scripts/save-tables.mjs real` saves the closet's data, without photos, to `backups/` on the owner's Mac, which git ignores.
 - Changing an item's type clears a fit or sleeves that the new type cannot have.
+- iPhones have a bug where anything fixed to the bottom can stay in the middle of the screen after the keyboard closes (WebKit 297779). So on the chat page nothing is fixed: the page is as tall as the screen, and only the messages scroll. Do not make its box or the bottom bar fixed again there.
 - `app/src/keyboard.ts` hides the bottom bar while a text field is in use, on touch screens only. Sending a chat message closes the keyboard.
 - The bottom bar is replaced by the action buttons while items are picked.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.

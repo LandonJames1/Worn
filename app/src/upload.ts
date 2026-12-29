@@ -3,7 +3,7 @@ import { prepare } from './cutout';
 
 const AT_ONCE = 3;
 // Where a photo goes: into an existing item, in place of another photo, into the outfits the owner likes, or, by default, into a new item.
-export type Target = { itemId: string; kind: 'garment' | 'label' } | { replaces: string } | { look: true };
+export type Target = { itemId: string; kind: 'garment' | 'label' } | { replaces: string } | { look: { groups: string[] } };
 export type Upload = { key: string; file: File; to?: Target; status: 'waiting' | 'working' | 'done' | 'already' | 'failed'; error?: string };
 
 // The same file always gets the same id, so adding a photo again does not make a copy.

@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/looks/group', { ids: [id], name: 'x' }], ['/looks/group/rename', { from: 'x', to: 'y' }], ['/unknown'],
   ];
   await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -511,7 +511,7 @@ test('chat plans a trip around the weather there, and only suggests it', async (
 }, 60_000);
 
 test('My style reaches the chat, holds its limits, and stays out of the closet', async () => {
-  type Mine = { style: Record<string, string | null>; looks: { id: string; note: string | null; thumbUrl: string }[]; items: unknown[] };
+  type Mine = { style: Record<string, string | null>; looks: { id: string; note: string | null; groups: string[]; thumbUrl: string }[]; items: unknown[] };
   const mine = async () => (await (await call('/items')).json()) as Mine;
   const blank = { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, preferences: null };
   const old = await mine();
@@ -530,24 +530,48 @@ test('My style reaches the chat, holds its limits, and stays out of the closet',
   expect((await mine()).style.preferences).toBe('Relaxed fits\nNo skinny jeans\nI never wear yellow');
   for (const text of ['', 'x'.repeat(301), null]) expect((await call('/style/remember', { text })).status).toBe(400);
 
-  // Twenty photos at most, even when they arrive together.
+  // Sixty photos at most, even when they arrive together.
   const first = await upload({ look: true });
   expect((await call('/looks/note', { id: first, note: 'The long coat' })).status).toBe(200);
   expect((await call('/looks/note', { id: crypto.randomUUID(), note: 'x' })).status).toBe(404);
   expect((await call('/looks/note', { id: first, note: 'x'.repeat(301) })).status).toBe(400);
-  const more = await Promise.all(Array.from({ length: 21 }, async () => {
+  const more = await Promise.all(Array.from({ length: 61 }, async () => {
     const id = crypto.randomUUID();
     const links = await (await call('/uploads', { id, width: 10, height: 10 })).json() as { fullUrl: string; thumbUrl: string };
     await Promise.all([put(links.fullUrl), put(links.thumbUrl)]);
     return (await call(`/uploads/${id}/complete`, { look: true })).status;
   }));
-  expect(more.filter((s) => s === 200)).toHaveLength(19);
+  expect(more.filter((s) => s === 200)).toHaveLength(59);
   expect(more.filter((s) => s === 409)).toHaveLength(2);
   const full = await mine();
-  expect(full.looks).toHaveLength(20);
+  expect(full.looks).toHaveLength(60);
   expect(full.looks[0]).toMatchObject({ id: first, note: 'The long coat' });
   expect(full.items).toHaveLength(count);
   expect((await fetch(full.looks[0].thumbUrl.split('?')[0])).ok).toBe(false);
+
+  // Groups: a photo can be in several, capitals do not make a new one, and a group ends with its last photo.
+  const [one, two, three] = full.looks.map((l) => l.id);
+  const groups = async () => (await mine()).looks.slice(0, 3).map((l) => l.groups);
+  expect(await groups()).toEqual([[], [], []]);
+  const group = async (body: object) => (await call('/looks/group', body)).status;
+  expect(await group({ ids: [one, two], name: ' Summer  outfits ' })).toBe(200);
+  expect(await group({ ids: [two, three], name: 'summer Outfits' })).toBe(200);
+  await call('/looks/note', { id: one, note: 'The long coat', groups: ['Fancy', 'SUMMER OUTFITS', 'fancy'] });
+  expect(await groups()).toEqual([['Fancy', 'Summer outfits'], ['Summer outfits'], ['Summer outfits']]);
+  await call('/looks/note', { id: one, note: 'The long coat' });
+  expect((await groups())[0]).toEqual(['Fancy', 'Summer outfits']);
+  await call('/looks/group/rename', { from: 'Summer outfits', to: 'summer' });
+  await group({ ids: [two], name: 'Summer', remove: true });
+  expect(await groups()).toEqual([['Fancy', 'summer'], [], ['summer']]);
+  await call('/looks/group/rename', { from: 'summer', to: 'Summer' });
+  await call('/looks/group/rename', { from: 'Fancy', to: 'summer' });
+  expect(await groups()).toEqual([['Summer'], [], ['Summer']]);
+  await call('/looks/note', { id: one, note: 'The long coat', groups: ['Summer', 'Fancy'] });
+  for (const bad of [{ ids: [], name: 'x' }, { ids: ['x'], name: 'x' }, { ids: [one], name: ' ' }, { ids: [one], name: 'x'.repeat(41) }, { ids: [one] }]) expect(await group(bad)).toBe(400);
+  expect((await call('/looks/note', { id: one, note: '', groups: Array.from({ length: 11 }, (_, i) => `g${i}`) })).status).toBe(400);
+  await call('/looks/note', { id: two, note: '', groups: Array.from({ length: 10 }, (_, i) => `g${i}`) });
+  expect(await group({ ids: [two, three], name: 'Too many' })).toBe(409);
+  expect((await groups())[2]).toEqual(['Summer']);
 
   // The chat is given all of it.
   const item = (await itemOf(await upload())).id;
@@ -556,7 +580,7 @@ test('My style reaches the chat, holds its limits, and stays out of the closet',
   const chat = async (text: string, over: object = {}) => call('/chat', { itemIds: [item], sheets: [sheet], today: '2026-12-28', messages: [{ role: 'user', text }], lookIds, lookSheets: [sheet], ...over });
   const answer = async (text: string, over: object = {}) => (await (await chat(text, over)).json()) as { text: string; remember: string | null; cards: object[]; trip: null };
   const echo = JSON.parse((await answer('fake:echo')).text);
-  expect(echo.looks).toEqual(['Outfits I like. These are not my clothes.\nLook 1: The long coat\nLook 2: removed, ignore it']);
+  expect(echo.looks).toEqual(['Outfits I like. These are not my clothes.\nLook 1 [Summer; Fancy]: The long coat\nLook 2: removed, ignore it']);
   expect(echo).toMatchObject({ sheets: 2, cached: 4 });
   expect(echo.now).toContain('My style:\nHeight: 5 ft 10\nPreferences:\nRelaxed fits\nNo skinny jeans\nI never wear yellow\nMy saved outfits:');
   // An app that has not updated yet does not send photos. Something already written is not offered again.
@@ -569,7 +593,7 @@ test('My style reaches the chat, holds its limits, and stays out of the closet',
   expect((await call('/style/remember', { text: offered.remember })).status).toBe(409);
   const history = [{ role: 'user', text: 'hi' }, { role: 'assistant', ...offered }, { role: 'user', text: 'fake:echo' }];
   expect(JSON.parse(JSON.parse((await answer('', { messages: history })).text).before).remember).toBe('I never wear yellow');
-  for (const over of [{ lookSheets: [] }, { lookSheets: [sheet, sheet] }, { lookSheets: ['aGVsbG8='] }, { lookIds: ['x'] }, { lookIds: Array(21).fill(first) }]) expect((await chat('hi', over)).status).toBe(400);
+  for (const over of [{ lookSheets: [] }, { lookSheets: [sheet, sheet] }, { lookSheets: ['aGVsbG8='] }, { lookIds: ['x'] }, { lookIds: Array(61).fill(first) }]) expect((await chat('hi', over)).status).toBe(400);
 
   // Restoring only fills blanks.
   await call('/style', { preferences: null });

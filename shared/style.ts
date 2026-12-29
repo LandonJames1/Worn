@@ -10,6 +10,9 @@ export const NO_STYLE: Style = { height: null, weight: null, build: null, tops: 
 export const MOST_PREFERENCES = 4000;
 export const MOST_NOTE = 300;
 // Photos of outfits the owner likes. A limit keeps the cost of a chat down.
-export const MOST_LOOKS = 20;
+export const MOST_LOOKS = 60;
+export const MOST_GROUPS = 10; // for one photo
+export const MOST_GROUP_NAME = 40;
+export const sameGroup = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export const LOOK_SHEET = { across: 3, down: 2 };
 export const LOOKS_PER_SHEET = LOOK_SHEET.across * LOOK_SHEET.down;

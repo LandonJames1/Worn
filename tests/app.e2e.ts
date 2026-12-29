@@ -604,6 +604,61 @@ test('the bottom bar steps aside while typing, on every page', async ({ page, re
   await page.screenshot({ path: 'test-results/closet.png' });
 });
 
+test('the chat stays in place after the keyboard closes, whatever the iPhone reports', async ({ page }) => {
+  // Stands in for the iPhone: a keyboard that covers part of the screen, and that is still reported after it closed.
+  await page.addInitScript(() => {
+    const seen = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { value: seen });
+    Object.assign(window, { cover: (height: number, offsetTop: number) => { Object.assign(seen, { height, offsetTop }); seen.dispatchEvent(new Event('resize')); seen.dispatchEvent(new Event('scroll')); } });
+  });
+  const cover = (height: number, top: number) => page.evaluate(([h, t]) => (window as unknown as { cover: (h: number, t: number) => void }).cover(h, t), [height, top]);
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 1));
+  await uploaded(page, 1);
+  await tab(page, 'Chat').click();
+  const screen = page.viewportSize()!.height;
+  const [bar, ask, box] = [page.getByRole('navigation'), page.locator('.ask'), page.getByLabel('Message', { exact: true })];
+  const bottom = async (e: typeof bar) => { const b = (await e.boundingBox())!; return Math.round(b.y + b.height); };
+  const settled = async () => {
+    await expect(bar).toBeVisible();
+    expect(await bottom(bar)).toBe(screen);
+    expect(await bottom(ask)).toBe(Math.round((await bar.boundingBox())!.y));
+  };
+  await settled();
+  let answers = 0;
+  for (const [height, top] of [[350, 0], [330, 120]]) {
+    await box.click();
+    await cover(height, top);
+    await expect(bar).toBeHidden();
+    expect(await bottom(ask)).toBe(height + top);
+    await box.fill('Which pieces go together, and why? '.repeat(6));
+    await page.getByRole('button', { name: 'Send' }).click();
+    // The keyboard closes, but the iPhone goes on saying that part of the screen is covered.
+    await settled();
+    await cover(height, top);
+    await settled();
+    await expect(page.locator('.said')).toHaveCount(++answers, { timeout: 20_000 });
+    await expect(page.getByText('Claude is thinking')).toHaveCount(0);
+    await settled();
+  }
+  // Only the messages scroll.
+  const talk = page.locator('.talk');
+  await page.waitForTimeout(800);
+  await talk.evaluate((e) => { e.scrollTop = 200; });
+  await settled();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await page.waitForTimeout(100);
+  await tab(page, 'Settings').click();
+  await expect(talk).toHaveCount(0);
+  await tab(page, 'Chat').click();
+  expect(await talk.evaluate((e) => e.scrollTop)).toBe(200);
+  await settled();
+  // Other pages scroll as before.
+  await tab(page, /Closet/).click();
+  await expect(tiles(page)).toHaveCount(0);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).not.toBe('hidden');
+});
+
 test('an outfit is shown as worn, with the jacket on or off', async ({ page, request }) => {
   await signIn(page);
   await pick(page).setInputFiles(await photos(page, 4, 'cutout'));
@@ -639,7 +694,9 @@ test('an outfit is shown as worn, with the jacket on or off', async ({ page, req
     expect(p.y + p.h).toBeLessThan(stage.y + stage.height);
   }
   await page.screenshot({ path: 'test-results/worn.png' });
-  await page.getByRole('button', { name: 'Jacket off' }).click();
+  await page.getByRole('button', { name: 'Take jacket off' }).click();
+  await expect(page.getByRole('button', { name: 'Take jacket off' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Put jacket on' })).toBeVisible();
   await expect(page.locator('.worn .figure img')).toHaveCount(3);
   await expect(piece('Coat')).toHaveCount(0);
   expect((await seen('Jeans')).y).toBeCloseTo(jeans.y, 0);
@@ -698,6 +755,8 @@ test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
   await choose('White T-shirt, 1 photo');
   await choose('Save (2)');
   await expect(page.getByRole('heading', { name: 'White T-shirt, blue jeans' })).toBeVisible();
+  await expect(page.locator('.worn .figure img')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /jacket/ })).toHaveCount(0);
 
   await openTrips(page);
   await choose('New trip');
@@ -1020,7 +1079,7 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
     await (await chooser).setFiles(list);
   };
   await choose(files);
-  await expect(page.getByText('4 of 20')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('4 of 60')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.tile img')).toHaveCount(4);
   await choose(files.slice(0, 1));
   await expect(page.getByText('1 photo was already here.')).toBeVisible();
@@ -1029,7 +1088,7 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
   await expect(page.locator('dialog img')).toBeVisible();
   await page.screenshot({ path: 'test-results/look.png' });
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('Note saved')).toBeVisible();
+  await expect(page.getByText('Saved')).toBeVisible();
   await page.reload();
   await expect(page.getByLabel('Feet')).toHaveValue('5');
   await expect(page.getByLabel('Inches')).toHaveValue('10');
@@ -1054,6 +1113,37 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
     expect(r.x).toBeGreaterThanOrEqual(16);
     expect(r.x + r.width).toBeLessThanOrEqual(page.viewportSize()!.width - 16);
   }
+
+  // Group two photos, look at the group, add a photo to a second one, and rename.
+  const chips = page.getByRole('group', { name: 'Groups' });
+  await page.getByRole('button', { name: 'Group photos' }).click();
+  await tiles(page).nth(0).click();
+  await tiles(page).nth(1).click();
+  await page.getByRole('button', { name: 'Add to group (2)' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Summer outfits');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.getByText('2 photos added to Summer outfits')).toBeVisible();
+  await expect(chips.getByRole('button')).toHaveText(['All4', 'Summer outfits2', 'No group2']);
+  await page.screenshot({ path: 'test-results/groups.png', fullPage: true });
+  await chips.getByRole('button', { name: 'Summer outfits' }).click();
+  await expect(tiles(page)).toHaveCount(2);
+  await tiles(page).first().click();
+  await page.getByLabel('New group').fill('Fancy');
+  await expect(page.locator('dialog img')).toBeVisible();
+  await page.getByLabel('New group').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/look-groups.png' });
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(chips.getByRole('button', { name: 'Fancy 1' })).toBeVisible();
+  await page.getByRole('button', { name: 'Rename group' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Summer');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(chips.getByRole('button', { name: 'Summer 2' })).toHaveAttribute('aria-pressed', 'true');
+  // Deleting a group keeps its photos.
+  await chips.getByRole('button', { name: 'Fancy' }).click();
+  page.once('dialog', (d) => { expect(d.message()).toContain('Its photos stay'); void d.accept(); });
+  await page.getByRole('button', { name: 'Delete group' }).click();
+  await expect(chips.getByRole('button')).toHaveText(['All4', 'Summer2', 'No group2']);
+  await expect(tiles(page)).toHaveCount(4);
 
   // Claude gets the photos on one sheet, and what it offers to remember is only saved after a tap.
   await tab(page, 'Chat').click();
@@ -1088,7 +1178,7 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
   page.once('dialog', (d) => void d.accept());
   await page.getByRole('button', { name: 'The long coat' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
-  await expect(page.getByText('3 of 20')).toBeVisible();
+  await expect(page.getByText('3 of 60')).toBeVisible();
   await tab(page, /Closet/).click();
   await page.getByRole('link', { name: 'to review' }).click();
   await expect(tiles(page)).toHaveCount(1);

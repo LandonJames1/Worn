@@ -8,7 +8,7 @@ import { api, loadThumb, savedPlace } from './api';
 import type { Closet, Shown } from './api';
 import type { Shared } from './closet';
 import { fit } from './cutout';
-import { Figure, JacketSwitch } from './figure';
+import { Figure, JacketButton } from './figure';
 import { TOUCH } from './keyboard';
 import { asWorn, find } from './outfits';
 import { suggestedFor } from './suggest';
@@ -91,6 +91,7 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
   const order = useRef<string[]>([]);
   const drawn = useRef(new Map<string, string>());
   const run = useRef(0);
+  const place = useRef(0);
   useEffect(() => { open = state.messages.length > 0; }, [state.messages]);
   const change = (next: Partial<State>) => setState((s) => ({ ...s, ...next }));
 
@@ -153,11 +154,13 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
     // The search is compared too, in case a new chat was started while it was looking.
     found: (at: number, n: number, search: string, found: Product[]) => setState((s) => ({ ...s, messages: s.messages.map((m, i) => (
       i === at && m.role === 'assistant' ? { ...m, buy: m.buy.map((b, x) => (x === n && b.search === search ? { ...b, found } : b)) } : m)) })),
+    place,
     clear: () => {
       const was = state;
       const numbers = order.current;
       run.current++;
       order.current = [];
+      place.current = 0;
       drawn.current.clear();
       setState(EMPTY);
       return () => { order.current = numbers; setState(was); };
@@ -181,7 +184,7 @@ function CardView({ card, closet, offline, save }: { card: Card; closet: Closet;
         <div className="suggested">
           <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={jacket} /></span>
           <div>
-            <JacketSwitch items={items} on={jacket} set={setJacket} />
+            <JacketButton items={items} on={jacket} set={setJacket} />
             <ul>{items.map((i) => <li key={i.id}><a href={`#/item/${i.id}`}>{i.type || !i.suggestion ? title(i) : `${title({ ...i, ...suggestedFor(i) })}?`}</a></li>)}</ul>
           </div>
         </div>
@@ -254,7 +257,7 @@ function Remember({ line, done, offline, save }: { line: string; done?: boolean;
 
 export function ChatPage({ closet, update, chat, reload, say, offline }: Shared) {
   const { messages, draft, busy, error } = chat;
-  const form = useRef<HTMLFormElement>(null);
+  const talk = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const count = useRef(messages.length);
   // The box grows with what is typed, up to a few lines.
@@ -268,17 +271,42 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
     count.current = messages.length;
     [...document.querySelectorAll('.asked')].at(-1)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [messages.length]);
-  // The iPhone keyboard covers the bottom of the page, so the box moves up to sit on top of it.
+  // The iPhone keyboard covers the bottom of the page, so while typing the page is only as tall as what is left of the screen.
+  // The rest of the time its size never depends on what the iPhone says is covered, because that can be wrong after the keyboard closes.
   useEffect(() => {
     const seen = window.visualViewport;
+    const main = talk.current!.parentElement!;
+    const field = box.current!;
     if (!seen) return;
-    const move = () => {
-      const covered = innerHeight - seen.height - seen.offsetTop;
-      if (form.current) form.current.style.bottom = covered > 100 && seen.scale === 1 ? `${covered}px` : '';
+    const fit = () => {
+      const typing = document.activeElement === field && seen.scale === 1 && innerHeight - seen.height > 100;
+      main.style.height = typing ? `${seen.height}px` : '';
+      main.style.top = typing ? `${seen.offsetTop}px` : '';
+      if (!typing && document.activeElement !== field && scrollY) scrollTo(0, 0);
     };
-    seen.addEventListener('resize', move);
-    seen.addEventListener('scroll', move);
-    return () => { seen.removeEventListener('resize', move); seen.removeEventListener('scroll', move); };
+    let wait: ReturnType<typeof setTimeout>;
+    // The keyboard takes a moment to slide away, and the iPhone may still move the page until then.
+    const closed = () => { fit(); clearTimeout(wait); wait = setTimeout(fit, 350); };
+    seen.addEventListener('resize', fit);
+    seen.addEventListener('scroll', fit);
+    field.addEventListener('focus', fit);
+    field.addEventListener('blur', closed);
+    return () => {
+      clearTimeout(wait);
+      seen.removeEventListener('resize', fit);
+      seen.removeEventListener('scroll', fit);
+      field.removeEventListener('focus', fit);
+      field.removeEventListener('blur', closed);
+      main.style.height = main.style.top = '';
+    };
+  }, []);
+  // Coming back to a chat opens it where it was left.
+  useLayoutEffect(() => {
+    const list = talk.current!;
+    list.scrollTop = chat.place.current;
+    const keep = () => { chat.place.current = list.scrollTop; };
+    list.addEventListener('scroll', keep, { passive: true });
+    return () => list.removeEventListener('scroll', keep);
   }, []);
 
   const save = async (at: number, n: number, card: Card) => {
@@ -326,6 +354,7 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
   const ready = !!closet.ai?.ready;
   return (
     <>
+      <div className="talk" ref={talk}>
       <h1><span>Chat</span></h1>
       {messages.length > 0 && (
         <div className="finder end"><button className="filter" disabled={busy} onClick={() => {
@@ -350,11 +379,13 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
         {error && <p className="said" role="alert">{error} <button className="word" disabled={offline} onClick={chat.retry}>Try again</button></p>}
         {!ready && !offline && <p className="said" role="status">Claude is not set up</p>}
       </div>
-      <form ref={form} className="ask" onSubmit={(e) => { e.preventDefault(); chat.send(); }}>
+      </div>
+      <form className="ask" onSubmit={(e) => { e.preventDefault(); chat.send(); }}>
         <textarea ref={box} rows={1} value={draft} maxLength={MOST_CHARS} aria-label="Message" placeholder="Message" enterKeyHint="send" disabled={offline || !ready}
           onChange={(e) => chat.write(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); chat.send(); } }} />
-        <button className="main" aria-label="Send" disabled={busy || offline || !ready || !draft.trim()}><Icon name="send" /></button>
+        {/* A tap must not close the keyboard before it counts, because the button would move away from under it. */}
+        <button className="main" aria-label="Send" onMouseDown={(e) => e.preventDefault()} disabled={busy || offline || !ready || !draft.trim()}><Icon name="send" /></button>
       </form>
     </>
   );

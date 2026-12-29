@@ -182,7 +182,7 @@ function App() {
   // Tapping the page you are already on goes back to its top.
   const tab = (href: string, name: string, icon: IconName, badge = 0) => (
     <a href={href} aria-current={page === href ? 'page' : undefined} aria-label={badge ? `${name}, ${badge} new` : name}
-      onClick={() => { if ((hash || '#/') === href) scrollTo({ top: 0, behavior: 'smooth' }); }}>
+      onClick={() => { if ((hash || '#/') === href) (document.querySelector('.talk') ?? window).scrollTo({ top: 0, behavior: 'smooth' }); }}>
       <Icon name={icon} />{badge > 0 && <i>{badge > 99 ? '99+' : badge}</i>}<span>{name}</span></a>
   );
   const shared: Shared | null = closet && { closet, update, reload, say: setToast, offline, panel, helper, adding: running, add, view, setView, chat };

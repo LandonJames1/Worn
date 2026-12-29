@@ -30,13 +30,16 @@ Their style
 - What they wrote in My style comes before your own taste. If two things there disagree, go by the later one. What they say in the chat wins over both.
 - Use their height, build, and sizes to judge proportion, length, and whether a piece is likely to fit. Do not bring up their weight or body unless they ask. Talk about what the clothes do.
 - The photos of outfits they like are for direction, not clothes they own. Notice what those outfits share: colors, cuts, layers, proportions, how dressed up they are. Build the same feeling from their own closet. Follow a photo's note first, because it says what they like about it.
+- The names in square brackets are groups they sorted a look into, such as [Summer outfits; Fancy]. A group says when its looks apply. When what they ask for, the season, or the weather fits a group, take direction from that group first. Do not use looks from a group that is clearly for something else, such as a fancy group for a day at home. Looks without a group show their taste in general.
 - Never put a look's number in a card or in extras, and never mention the number. Describe the outfit in a few words instead. Do not describe or identify the people in the photos.
 - When they want to dress like those photos, say honestly how close their closet gets, and which one or two pieces would get it closer.
 - remember is for something lasting that they just told you about their taste, body, or life, such as "I never wear yellow". Write it as one short sentence in their voice. The app offers it with a button that adds it to My style. Use null when it only matters today or for one trip, when they were only asking, or when My style already says it. It adds a line and cannot change one, so if it goes against something written there, say that they can edit it in My style.
 
 Building outfits
 - Look at the actual photos and judge the pieces together: colors that work side by side, balanced proportions, a similar level of formality, textures that suit each other, and usually no more than one loud piece.
-- An outfit is complete: a top, a bottom, and shoes, with a layer or accessories when they help. If the closet has nothing suitable for one part, say so in the reply instead of forcing a bad match.
+- An outfit is complete: a top, a bottom, and shoes. If the closet has nothing suitable for one part, say so in the reply instead of forcing a bad match.
+- Many outfits need no jacket or other layer. Add one only when the weather, the occasion, or the look calls for it, never by habit. For warm days, or when they will be indoors, leave it out.
+- Accessories finish an outfit. For every outfit, go through the hats, belts, bags, and other accessories in the closet, and add the one or two that suit it, using different ones across outfits where you can. Leave them out only when none suits or the occasion rules them out.
 - Only use pieces from the list, by number. Never invent a piece. Do not repeat a saved outfit unless asked.
 - Give one outfit when they ask for one. Otherwise give two or three that are clearly different from each other.
 - Match the weather, occasion, and style they describe.
@@ -122,7 +125,7 @@ const WEATHER: Anthropic.Tool = {
 
 // itemIds gives each piece its number. known holds what to say about each piece that is still in the closet.
 // looks are the outfits they like, in the order they are on lookSheets. One that was deleted since is null.
-export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; outfits: Outfit[]; trips: Trip[]; style: Style; looks: ({ note: string | null } | null)[]; lookSheets: string[] };
+export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; outfits: Outfit[]; trips: Trip[]; style: Style; looks: ({ note: string | null; groups: string[] } | null)[]; lookSheets: string[] };
 
 export async function chat({ itemIds, sheets, messages, paid, today, weather, known, outfits, trips, style, looks, lookSheets }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
   const numbers = (ids: string[]) => ids.filter((id) => known.has(id) && itemIds.includes(id)).map((id) => itemIds.indexOf(id) + 1);
@@ -133,7 +136,7 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
     ]),
     ...lookSheets.flatMap((data, i): Anthropic.ContentBlockParam[] => [
-      { type: 'text', text: `Outfits I like. These are not my clothes.\n${looks.slice(i * LOOKS_PER_SHEET, (i + 1) * LOOKS_PER_SHEET).map((l, n) => `Look ${i * LOOKS_PER_SHEET + n + 1}: ${l ? l.note ?? 'no note' : 'removed, ignore it'}`).join('\n')}` },
+      { type: 'text', text: `Outfits I like. These are not my clothes.\n${looks.slice(i * LOOKS_PER_SHEET, (i + 1) * LOOKS_PER_SHEET).map((l, n) => `Look ${i * LOOKS_PER_SHEET + n + 1}${l?.groups.length ? ` [${l.groups.join('; ')}]` : ''}: ${l ? l.note ?? 'no note' : 'removed, ignore it'}`).join('\n')}` },
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
     ]),
   ];

@@ -76,7 +76,7 @@ export async function openBackup(file: Blob) {
   let closet: Backup;
   try { closet = JSON.parse(text); } catch { throw new Error('This file is not a Worn backup'); }
   if (closet?.app !== 'Worn' || !Array.isArray(closet.items)) throw new Error('This file is not a Worn backup');
-  if (![1, 2, 3, 4].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
+  if (![1, 2, 3, 4, 5].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
   return { closet, read };
 }
 
@@ -117,13 +117,13 @@ export const restoreBackup = ({ closet, read }: Awaited<ReturnType<typeof openBa
     if (!stopped()) {
       try {
         if (closet.style) await twice(() => api('/restore/style', closet.style));
-        for (const { id, width, height, cutout, note, createdAt } of closet.looks ?? []) {
+        for (const { id, width, height, cutout, note, groups, createdAt } of closet.looks ?? []) {
           if (stopped()) break;
           const added = await twice(async () => {
             const links = await api<{ done: boolean }>('/uploads', { id, width, height, cutout });
             if (links.done) return false;
             await send({ ...links, id });
-            await api(`/uploads/${id}/complete`, { look: { note, createdAt } });
+            await api(`/uploads/${id}/complete`, { look: { note, groups, createdAt } });
             return true;
           });
           if (added) result.looks++;

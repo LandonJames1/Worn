@@ -86,12 +86,8 @@ export function Figure({ items, jacket = true }: { items: Item[]; jacket?: boole
   );
 }
 
-export function JacketSwitch({ items, on, set }: { items: Item[]; on: boolean; set: (on: boolean) => void }) {
+// Only for outfits with a jacket over something. It says what a tap does.
+export function JacketButton({ items, on, set }: { items: Item[]; on: boolean; set: (on: boolean) => void }) {
   if (!hasJacket(items.map(likelyType))) return null;
-  return (
-    <div className="switch jacket" role="group" aria-label="Jacket">
-      <button aria-pressed={on} onClick={() => set(true)}>Jacket on</button>
-      <button aria-pressed={!on} onClick={() => set(false)}>Jacket off</button>
-    </div>
-  );
+  return <button className="jacket" onClick={() => set(!on)}>{on ? 'Take jacket off' : 'Put jacket on'}</button>;
 }

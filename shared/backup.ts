@@ -9,6 +9,6 @@ export type BackupPhoto = {
 };
 export type BackupItem = Details & { id: string; mainPhotoId: string; createdAt: string; archivedAt: string | null; photos: BackupPhoto[] };
 // A photo of an outfit the owner likes.
-export type BackupLook = Pick<BackupPhoto, 'id' | 'width' | 'height' | 'cutout' | 'createdAt'> & { note: string | null };
-// Version 1 was made before outfits and trips existed, and version 2 before fit and sleeves, and version 3 before My style.
-export type Backup = { app: 'Worn'; version: 1 | 2 | 3 | 4; savedAt: string; items: BackupItem[]; style?: Style; looks?: BackupLook[] } & Partial<Plans>;
+export type BackupLook = Pick<BackupPhoto, 'id' | 'width' | 'height' | 'cutout' | 'createdAt'> & { note: string | null; groups?: string[] };
+// Version 1 was made before outfits and trips existed, and version 2 before fit and sleeves, and version 3 before My style, and version 4 before groups.
+export type Backup = { app: 'Worn'; version: 1 | 2 | 3 | 4 | 5; savedAt: string; items: BackupItem[]; style?: Style; looks?: BackupLook[] } & Partial<Plans>;

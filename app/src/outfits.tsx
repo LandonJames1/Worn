@@ -8,7 +8,7 @@ import { Browser, inCloset } from './closet';
 import type { Shared } from './closet';
 import { EVERYTHING, flip } from './filter';
 import { likelyType } from './suggest';
-import { Figure, JacketSwitch } from './figure';
+import { Figure, JacketButton } from './figure';
 import { QuickRow, Thumb, Tile, mainPhoto, message, plural, title } from './ui';
 
 export const find = (closet: Closet, ids: string[]) => ids.map((id) => closet.items.find((i) => i.id === id)).filter((i): i is Item => !!i);
@@ -133,7 +133,7 @@ export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { 
       ]} />}
       {items.length > 0 && (
         <div className="worn">
-          <JacketSwitch items={items} on={jacket} set={setJacket} />
+          <JacketButton items={items} on={jacket} set={setJacket} />
           <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={jacket} /></span>
         </div>
       )}

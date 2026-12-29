@@ -50,8 +50,7 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .switch { display: flex; margin: 0 16px 4px; background: var(--fill); }
 .switch a { flex: 1; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; }
 .switch small { font-size: .85rem; font-weight: 400; opacity: .8; }
-.switch button { flex: 1; min-height: 48px; font-weight: 600; }
-.switch [aria-current], .switch [aria-pressed='true'] { background: var(--ink); color: var(--bg); }
+.switch [aria-current] { background: var(--ink); color: var(--bg); }
 
 /* The review button is exactly as tall as the count next to it, and both stand on the same line as the page name.
    Its text is cut off from the line height around it, which is what puts its bottom edge on that line. */
@@ -71,7 +70,7 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .worn { padding: 4px 16px 20px; }
 /* The whole outfit fits on the screen at once. */
 .worn .stage { width: min(100%, 40dvh); margin: auto; }
-.switch.jacket { margin: 0 0 8px; }
+.jacket { display: block; width: 100%; min-height: 48px; margin: 0 0 8px; padding: 6px 12px; background: var(--fill); font-weight: 600; line-height: 1.2; }
 .dressing { display: grid; grid-template-columns: 38% 1fr; align-items: start; padding: 8px 0 6px 16px; }
 .dressing .strip { padding-top: 0; }
 .chosen .stage { flex-basis: 52px; width: 52px; }
@@ -157,7 +156,6 @@ nav [aria-current], nav button { color: var(--ink); font-weight: 700; }
 nav [aria-current] .icon { stroke-width: 2.3; }
 nav i { position: absolute; top: 0; left: calc(50% + 6px); min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--ink); color: var(--bg); font: 700 12px/19px var(--sans); text-align: center; }
 main:has(> .actions) > nav, html.typing nav { display: none; }
-html.typing .ask { bottom: 0; }
 .actions { position: fixed; z-index: 5; inset: auto 0 0; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px calc(10px + var(--safe-b)); background: var(--bar); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: 0 -.5px 0 #8886; }
 .actions button, .actions .button { flex: 1 1 auto; display: grid; place-items: center; min-height: 50px; padding: 0 9px; background: var(--fill); font-weight: 600; }
 .actions .main { background: var(--ink); }
@@ -205,6 +203,7 @@ dialog::backdrop { background: #0009; }
 .sheet-body h3 small { color: var(--soft); font-weight: 400; font-size: .9rem; }
 .sheet-foot { position: sticky; bottom: 0; padding: 10px 20px calc(12px + var(--safe-b)); background: var(--bg); }
 .sheet-foot .main { width: 100%; }
+.chips small { font-size: .85rem; font-weight: 400; opacity: .8; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .choice { display: flex; align-items: center; gap: 8px; padding: 0 14px; background: var(--fill); font-weight: 500; }
 .choice[aria-pressed='true'] { background: var(--ink); color: var(--bg); }
@@ -234,8 +233,16 @@ dialog::backdrop { background: #0009; }
 .offer .plain { min-width: 44px; margin: 0 -6px 0 -8px; background: none; color: var(--ink); }
 .note b { display: block; color: var(--ink); font-style: normal; font-weight: 600; }
 
-/* Chat. The box sits on the bottom bar, or on the keyboard while typing. */
-.chat { display: grid; gap: 18px; padding: 4px 16px 80px; }
+/* Chat. An iPhone can leave whatever is fixed to the bottom in the middle of the screen after its keyboard closes. So nothing
+   here is fixed: the page is exactly as tall as the screen, the messages scroll inside it, and the box and the bottom bar come
+   last. While typing, chat.tsx makes the page end at the keyboard. */
+html:has(.talk) { overflow: hidden; }
+main:has(> .talk) { position: absolute; inset: 0 0 auto; display: flex; flex-direction: column; height: 100dvh; padding: 0; }
+@media (display-mode: standalone) { main:has(> .talk) { height: 100vh; } }
+main:has(> .talk) > * { flex: none; }
+main > .talk { flex: 1; min-height: 0; padding-top: var(--safe-t); overflow-y: auto; overscroll-behavior: contain; }
+main:has(> .talk) > nav { position: relative; }
+.chat { display: grid; gap: 18px; padding: 4px 16px 24px; }
 .chat > div { display: grid; gap: 18px; min-width: 0; }
 .asked { justify-self: end; max-width: 84%; padding: 11px 15px; background: var(--fill); white-space: pre-wrap; overflow-wrap: anywhere; scroll-margin-top: calc(72px + var(--safe-t)); }
 .said { line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -245,14 +252,12 @@ dialog::backdrop { background: #0009; }
 .suggested { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding-bottom: 12px; }
 .suggested ul { padding: 0; list-style: none; }
 .suggested a { display: flex; align-items: center; min-height: 44px; padding: 6px 0; line-height: 1.25; font-weight: 500; }
-.suggested .jacket { flex-direction: column; }
-.suggested .jacket button { flex: none; min-height: 44px; }
 .look h3 { padding: 16px 0 8px; font-size: 1rem; font-weight: 600; }
 .caption .price { display: block; color: var(--ink); font-weight: 600; }
 .look a .caption b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .look .main, .look .button { display: grid; place-items: center; width: 100%; min-height: 50px; font-weight: 600; }
 .look .button { background: var(--fill); }
-.ask { position: fixed; z-index: 5; inset: auto 0 calc(60px + var(--safe-b)); display: flex; align-items: flex-end; gap: 8px; max-width: 720px; margin: auto; padding: 10px 16px; background: var(--bg); }
+.ask { display: flex; align-items: flex-end; gap: 8px; padding: 10px 16px; background: var(--bg); }
 .ask textarea { display: block; flex: 1; min-width: 0; min-height: 50px; padding: 13px 14px; background: var(--fill); font-size: max(16px, 1rem); line-height: 1.35; resize: none; }
 .ask textarea::placeholder { color: var(--soft); opacity: 1; }
 .ask .main { flex: none; width: 50px; padding: 0; }

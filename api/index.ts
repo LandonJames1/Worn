@@ -17,7 +17,7 @@ import { findPlaces, forecast } from './weather';
 import type { Place } from '../shared/weather';
 import type { Outfit, Plans, Trip } from '../shared/plans';
 import type { Backup, BackupItem, BackupLook, BackupPhoto } from '../shared/backup';
-import { LOOKS_PER_SHEET, MOST_LOOKS, MOST_NOTE, MOST_PREFERENCES, NO_STYLE, STYLE } from '../shared/style';
+import { LOOKS_PER_SHEET, MOST_GROUPS, MOST_GROUP_NAME, MOST_LOOKS, MOST_NOTE, MOST_PREFERENCES, NO_STYLE, STYLE, sameGroup } from '../shared/style';
 import type { Style } from '../shared/style';
 
 const BUCKET = 'photos';
@@ -221,10 +221,10 @@ async function plans(): Promise<Plans> {
 async function myStyle(db: Db = pool): Promise<Style> {
   return (await db.query(`select ${STYLE.join(', ')} from style`)).rows[0] ?? NO_STYLE;
 }
-type LookRow = BackupLook & { thumb: string; mask: string | null };
+type LookRow = BackupLook & { groups: string[]; thumb: string; mask: string | null };
 async function myLooks(): Promise<LookRow[]> {
   return (await pool.query(
-    `select p.id, l.note, p.width, p.height, p.mask_key is not null as cutout, to_json(l.created_at) #>> '{}' as "createdAt", p.thumb_key as thumb, p.thumb_mask_key as mask
+    `select p.id, l.note, l.groups, p.width, p.height, p.mask_key is not null as cutout, to_json(l.created_at) #>> '{}' as "createdAt", p.thumb_key as thumb, p.thumb_mask_key as mask
        from looks l join photos p on p.id = l.photo_id order by l.created_at, p.id`)).rows;
 }
 
@@ -290,7 +290,7 @@ app.get('/items', async (c) => {
     item.photos = await Promise.all(chains.map(async ([p, ...earlier]) => ({ ...(await view(p)), earlier: await Promise.all(earlier.map(view)) })));
   }
   const looks = await Promise.all((await myLooks()).map(async (p) => ({
-    id: p.id, note: p.note, width: p.width, height: p.height, thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
+    id: p.id, note: p.note, groups: p.groups, width: p.width, height: p.height, thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
   })));
   return c.json({ items: rows, ...(await plans()), style: await myStyle(), looks, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES },
     ai: { ready: claudeReady, spent: await spentThisMonth(), limit: MONTHLY_LIMIT_DOLLARS } });
@@ -358,9 +358,20 @@ app.post('/uploads', async (c) => {
   return c.json(await startUpload(id, width, height, cutout === true));
 });
 
+// Names of groups, tidied. One that only differs in capitals from a group that exists is that group.
+function readGroups(v: unknown): string[] | null {
+  if (!Array.isArray(v) || !v.every((g) => typeof g === 'string')) return null;
+  const names = v.map((g) => text(g).replace(/\s+/g, ' ')).filter((g, i, all) => g && all.findIndex((x) => sameGroup(x, g)) === i);
+  return names.length <= MOST_GROUPS && names.every((g) => g.length <= MOST_GROUP_NAME) ? names : null;
+}
+async function knownGroups(db: Db, names: string[]) {
+  const { rows } = await db.query('select distinct unnest(groups) as name from looks');
+  return names.map((g) => (rows as { name: string }[]).find((r) => sameGroup(r.name, g))?.name ?? g);
+}
+
 // Adds a photo to the outfits the owner likes, not to the closet. A backup also sends its note and date.
 async function addLook(id: string, sizes: number[], look: unknown): Promise<string | null> {
-  const { note, createdAt } = (typeof look === 'object' ? look : {}) as { note?: unknown; createdAt?: unknown };
+  const { note, createdAt, groups } = (typeof look === 'object' ? look : {}) as { note?: unknown; createdAt?: unknown; groups?: unknown };
   const date = typeof createdAt === 'string' && !Number.isNaN(Date.parse(createdAt)) ? createdAt : null;
   return transaction(async (db) => {
     // Several photos arrive at once. They are counted one at a time, so the limit holds.
@@ -369,7 +380,7 @@ async function addLook(id: string, sizes: number[], look: unknown): Promise<stri
     if (row?.uploaded_at) return null;
     if ((await db.query('select count(*)::int as n from looks')).rows[0].n >= MOST_LOOKS) return `My style holds up to ${MOST_LOOKS} photos`;
     await db.query('update photos set full_bytes = $2, thumb_bytes = $3, mask_bytes = $4, thumb_mask_bytes = $5, uploaded_at = now() where id = $1', [id, ...sizes]);
-    await db.query('insert into looks (photo_id, note, created_at) values ($1, $2, coalesce($3::timestamptz, clock_timestamp()))', [id, text(note).slice(0, MOST_NOTE) || null, date]);
+    await db.query('insert into looks (photo_id, note, created_at, groups) values ($1, $2, coalesce($3::timestamptz, clock_timestamp()), $4)', [id, text(note).slice(0, MOST_NOTE) || null, date, await knownGroups(db, readGroups(groups ?? []) ?? [])]);
     return null;
   });
 }
@@ -697,7 +708,7 @@ app.get('/export', async (c) => {
       where i.merged_into is null
       group by i.id order by i.created_at, i.id`);
   const looks = (await myLooks()).map(({ thumb: _t, mask: _m, ...look }) => look);
-  return c.json({ app: 'Worn', version: 4, savedAt: new Date().toISOString(), items: rows, ...(await plans()), style: await myStyle(), looks } satisfies Backup);
+  return c.json({ app: 'Worn', version: 5, savedAt: new Date().toISOString(), items: rows, ...(await plans()), style: await myStyle(), looks } satisfies Backup);
 });
 
 // Reads one item from a backup, or gives null if anything about it is not as expected.
@@ -840,10 +851,49 @@ app.post('/style/remember', async (c) => {
   return fits ? c.json({ style: await myStyle() }) : fail(c, 409, 'Your preferences are full. Shorten them in My style first.');
 });
 app.post('/looks/note', async (c) => {
-  const { id, note } = await readBody(c);
-  if (!isUuid(id) || text(note).length > MOST_NOTE) return fail(c, 400, 'That note could not be saved');
-  const { rowCount } = await pool.query('update looks set note = $2 where photo_id = $1', [id, text(note) || null]);
-  return rowCount ? c.json({ ok: true }) : fail(c, 404, 'Photo not found');
+  const { id, note, groups } = await readBody(c);
+  // Without groups, they stay as they are.
+  const names = groups === undefined ? undefined : readGroups(groups);
+  if (!isUuid(id) || text(note).length > MOST_NOTE || names === null) return fail(c, 400, 'That could not be saved');
+  const found = await transaction(async (db) => {
+    await db.query('lock table looks in share row exclusive mode');
+    return (await db.query('update looks set note = $2, groups = coalesce($3::text[], groups) where photo_id = $1', [id, text(note) || null, names ? await knownGroups(db, names) : null])).rowCount;
+  });
+  return found ? c.json({ ok: true }) : fail(c, 404, 'Photo not found');
+});
+// Puts several photos in a group, or takes them out of it. The photos stay either way.
+app.post('/looks/group', async (c) => {
+  const { ids, name, remove } = await readBody(c);
+  const list = idList(ids, MOST_LOOKS);
+  const [group] = readGroups([name]) ?? [];
+  if (!list?.length || !group) return fail(c, 400, 'Enter a name for the group');
+  const ok = await transaction(async (db) => {
+    await db.query('lock table looks in share row exclusive mode');
+    const [known] = await knownGroups(db, [group]);
+    if (remove === true) {
+      await db.query('update looks set groups = array_remove(groups, $2) where photo_id = any($1::uuid[])', [list, known]);
+      return true;
+    }
+    const { rows } = await db.query('select 1 from looks where photo_id = any($1::uuid[]) and not $2 = any(groups) and cardinality(groups) >= $3', [list, known, MOST_GROUPS]);
+    if (rows.length) return false;
+    await db.query('update looks set groups = array_append(groups, $2) where photo_id = any($1::uuid[]) and not $2 = any(groups)', [list, known]);
+    return true;
+  });
+  return ok ? c.json({ ok: true }) : fail(c, 409, `A photo can be in up to ${MOST_GROUPS} groups`);
+});
+// Renames a group. Giving it the name of another group joins the two.
+app.post('/looks/group/rename', async (c) => {
+  const { from, to } = await readBody(c);
+  const [old] = readGroups([from]) ?? [];
+  const [next] = readGroups([to]) ?? [];
+  if (!old || !next) return fail(c, 400, 'Enter a name for the group');
+  await transaction(async (db) => {
+    await db.query('lock table looks in share row exclusive mode');
+    const [was] = await knownGroups(db, [old]);
+    const known = sameGroup(old, next) ? next : (await knownGroups(db, [next]))[0];
+    await db.query('update looks set groups = case when $2 = any(array_remove(groups, $1)) then array_remove(groups, $1) else array_replace(groups, $1, $2) end where $1 = any(groups)', [was, known]);
+  });
+  return c.json({ ok: true });
 });
 
 function readPlace(v: unknown): Place | null {
