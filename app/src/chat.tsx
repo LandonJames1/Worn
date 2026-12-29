@@ -1,0 +1,230 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { MOST_CHARS, MOST_SHEETS, PER_SHEET, SHEET } from '../../shared/chat';
+import type { ChatCard, ChatMessage } from '../../shared/chat';
+import { api, loadThumb } from './api';
+import type { Closet, Item } from './api';
+import type { Shared } from './closet';
+import { fit } from './cutout';
+import { asWorn, find } from './outfits';
+import { Icon, Tile, mainPhoto, message } from './ui';
+
+const CELL = { width: 224, height: 280, label: 28 };
+
+// Draws clothes in a numbered grid on plain gray, each one whole. Only Claude sees this. The saved photos are not touched.
+async function drawSheet(items: (Item | undefined)[], from: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = CELL.width * SHEET.across;
+  canvas.height = CELL.height * Math.ceil(items.length / SHEET.across);
+  const cell = document.createElement('canvas');
+  cell.width = CELL.width - 12;
+  cell.height = CELL.height - CELL.label - 8;
+  const urls: string[] = [];
+  const open = async (blob: Blob) => {
+    const img = new Image();
+    urls.push(img.src = URL.createObjectURL(blob));
+    await img.decode();
+    return img;
+  };
+  try {
+    const ctx = canvas.getContext('2d')!;
+    const one = cell.getContext('2d')!;
+    ctx.fillStyle = '#c4c4c4';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // A photo that cannot be loaded leaves its place empty. Claude still has its details.
+    const photos = await Promise.all(items.map(async (item) => {
+      if (!item) return null;
+      try {
+        const { color, mask } = await loadThumb(mainPhoto(item));
+        return { color: await open(color), mask: mask && await open(mask) };
+      } catch { return null; }
+    }));
+    photos.forEach((photo, i) => {
+      const [x, y] = [(i % SHEET.across) * CELL.width, Math.floor(i / SHEET.across) * CELL.height];
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(String(from + i + 1), x + 8, y + 23);
+      if (!photo) return;
+      const { naturalWidth: w, naturalHeight: h } = photo.color;
+      const scale = Math.min(cell.width / w, cell.height / h);
+      const size = fit(w, h, Math.max(w, h) * scale);
+      const [dx, dy] = [(cell.width - size.width) / 2, (cell.height - size.height) / 2];
+      one.globalCompositeOperation = 'source-over';
+      one.clearRect(0, 0, cell.width, cell.height);
+      if (photo.mask) {
+        one.drawImage(photo.mask, dx, dy, size.width, size.height);
+        one.globalCompositeOperation = 'source-in';
+      }
+      one.drawImage(photo.color, dx, dy, size.width, size.height);
+      ctx.drawImage(cell, x + 6, y + CELL.label + 4);
+    });
+    return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+  } finally {
+    canvas.width = canvas.height = cell.width = cell.height = 0;
+    urls.forEach((u) => URL.revokeObjectURL(u));
+  }
+}
+
+type Card = ChatCard & { savedId?: string };
+type Message = { role: 'user'; text: string } | { role: 'assistant'; text: string; cards: Card[] };
+type State = { messages: Message[]; draft: string; busy: boolean; error: string };
+const EMPTY: State = { messages: [], draft: '', busy: false, error: '' };
+
+// An update of the app would end the chat, so it waits.
+let open = false;
+export const chatOpen = () => open;
+
+// The chat lasts while the app is open, also while looking at other pages. It is not saved anywhere.
+export function useChat(closet: Closet | null, update: Shared['update']) {
+  const [state, setState] = useState(EMPTY);
+  // The number each piece has in this chat. New clothes go last, so earlier numbers keep their meaning.
+  const order = useRef<string[]>([]);
+  const drawn = useRef(new Map<string, string>());
+  const run = useRef(0);
+  useEffect(() => { open = state.messages.length > 0; }, [state.messages]);
+  const change = (next: Partial<State>) => setState((s) => ({ ...s, ...next }));
+
+  const ask = async (messages: Message[]) => {
+    const mine = ++run.current;
+    change({ messages, busy: true, error: '' });
+    try {
+      const items = closet!.items.filter((i) => !i.archived);
+      order.current = [...order.current, ...items.map((i) => i.id).filter((id) => !order.current.includes(id))].slice(0, MOST_SHEETS * PER_SHEET);
+      const sheets: string[] = [];
+      // One at a time, because iPhones allow little memory for drawing.
+      for (let from = 0; from < order.current.length; from += PER_SHEET) {
+        const on = order.current.slice(from, from + PER_SHEET).map((id) => items.find((i) => i.id === id));
+        const key = `${from} ${on.map((i) => i?.mainPhotoId ?? '').join()}`;
+        const sheet = drawn.current.get(key) ?? await drawSheet(on, from);
+        drawn.current.set(key, sheet);
+        sheets.push(sheet);
+      }
+      const today = new Date();
+      const answer = await api<{ text: string; cards: ChatCard[]; spent?: number; error?: string }>('/chat', {
+        itemIds: order.current, sheets, messages: messages satisfies ChatMessage[],
+        today: [today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-'),
+      });
+      if (mine !== run.current) return;
+      if (answer.spent !== undefined) update((c) => (c.ai ? { ...c, ai: { ...c.ai, spent: answer.spent! } } : c));
+      if (answer.error || !answer.cards) throw new Error(answer.error ?? 'Claude did not finish its answer. Try again.');
+      change({ messages: [...messages, { role: 'assistant', text: answer.text, cards: answer.cards }], busy: false });
+    } catch (e) {
+      if (mine === run.current) change({ busy: false, error: message(e) });
+    }
+  };
+  return {
+    ...state,
+    write: (draft: string) => change({ draft }),
+    send: () => {
+      const text = state.draft.trim();
+      if (!text || state.busy) return;
+      // A question that failed is replaced by the new one, so questions and answers always alternate.
+      const before = state.messages.at(-1)?.role === 'user' ? state.messages.slice(0, -1) : state.messages;
+      change({ draft: '' });
+      void ask([...before, { role: 'user', text }]);
+    },
+    retry: () => void ask(state.messages),
+    saved: (at: number, card: number, savedId: string) => setState((s) => ({ ...s, messages: s.messages.map((m, i) => (
+      i === at && m.role === 'assistant' ? { ...m, cards: m.cards.map((c, n) => (n === card ? { ...c, savedId } : c)) } : m)) })),
+    clear: () => {
+      const was = state;
+      const numbers = order.current;
+      run.current++;
+      order.current = [];
+      drawn.current.clear();
+      setState(EMPTY);
+      return () => { order.current = numbers; setState(was); };
+    },
+  };
+}
+export type Chat = ReturnType<typeof useChat>;
+
+function CardView({ card, closet, offline, save }: { card: Card; closet: Closet; offline: boolean; save: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const found = find(closet, card.itemIds);
+  const items = card.kind === 'outfit' ? asWorn(found) : found;
+  if (!items.length) return null;
+  const kept = card.savedId && closet.outfits.some((o) => o.id === card.savedId);
+  return (
+    <section className="look" aria-label={card.name}>
+      <h2>{card.name}</h2>
+      {card.note && <p>{card.note}</p>}
+      <div className="grid cols3">
+        {items.map((i) => <Tile key={i.id} item={i} onClick={() => { location.hash = `#/item/${i.id}`; }} />)}
+      </div>
+      {card.kind === 'outfit' && (kept
+        ? <a className="button" href={`#/outfit/${card.savedId}`}>Open saved outfit</a>
+        : <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? 'Saving…' : 'Save outfit'}</button>)}
+    </section>
+  );
+}
+
+export function ChatPage({ closet, chat, reload, say, offline }: Shared) {
+  const { messages, draft, busy, error } = chat;
+  const form = useRef<HTMLFormElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const count = useRef(messages.length);
+  // The box grows with what is typed, up to a few lines.
+  useLayoutEffect(() => {
+    box.current!.style.height = 'auto';
+    box.current!.style.height = `${Math.min(box.current!.scrollHeight, 140)}px`;
+  }, [draft]);
+  // Brings the newest question to the top, so its answer is read from the start.
+  useEffect(() => {
+    if (count.current === messages.length) return;
+    count.current = messages.length;
+    [...document.querySelectorAll('.asked')].at(-1)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [messages.length]);
+  // The iPhone keyboard covers the bottom of the page, so the box moves up to sit on top of it.
+  useEffect(() => {
+    const seen = window.visualViewport;
+    if (!seen) return;
+    const move = () => {
+      const covered = innerHeight - seen.height - seen.offsetTop;
+      if (form.current) form.current.style.bottom = covered > 100 && seen.scale === 1 ? `${covered}px` : '';
+    };
+    seen.addEventListener('resize', move);
+    seen.addEventListener('scroll', move);
+    return () => { seen.removeEventListener('resize', move); seen.removeEventListener('scroll', move); };
+  }, []);
+
+  const save = async (at: number, n: number, card: Card) => {
+    const id = crypto.randomUUID();
+    try {
+      await api('/outfits/save', { id, name: card.name, itemIds: find(closet, card.itemIds).map((i) => i.id) });
+      await reload();
+      chat.saved(at, n, id);
+      say({ text: 'Outfit saved' });
+    } catch (e) { say({ text: message(e) }); }
+  };
+  const ready = !!closet.ai?.ready;
+  return (
+    <>
+      <h1><span>Chat</span></h1>
+      {messages.length > 0 && (
+        <div className="finder end"><button className="filter" disabled={busy} onClick={() => {
+          const undo = chat.clear();
+          say({ text: 'Chat cleared', undo: async () => undo() });
+        }}>New chat</button></div>
+      )}
+      <div className="chat" role="log" aria-label="Chat with Claude">
+        {messages.map((m, at) => (m.role === 'user'
+          ? <p key={at} className="asked">{m.text}</p>
+          : (
+            <div key={at}>
+              {m.text && <p className="said">{m.text}</p>}
+              {m.cards.map((card, n) => <CardView key={n} card={card} closet={closet} offline={offline} save={() => save(at, n, card)} />)}
+            </div>
+          )))}
+        {busy && <p className="said hint" role="status">Claude is thinking…</p>}
+        {error && <p className="said" role="alert">{error} <button className="word" disabled={offline} onClick={chat.retry}>Try again</button></p>}
+        {!ready && !offline && <p className="said" role="status">Claude is not set up</p>}
+      </div>
+      <form ref={form} className="ask" onSubmit={(e) => { e.preventDefault(); chat.send(); }}>
+        <textarea ref={box} rows={1} value={draft} maxLength={MOST_CHARS} aria-label="Message" placeholder="Message" enterKeyHint="send" disabled={offline || !ready}
+          onChange={(e) => chat.write(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); chat.send(); } }} />
+        <button className="main" aria-label="Send" disabled={busy || offline || !ready || !draft.trim()}><Icon name="send" /></button>
+      </form>
+    </>
+  );
+}

@@ -6,10 +6,11 @@ async function signIn(page: Page) {
   await page.getByLabel('Email').fill(process.env.WORN_EMAIL!);
   await page.getByLabel('Password').fill(process.env.WORN_PASSWORD!);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(tab(page, 'Settings')).toBeVisible();
+  await expect(tab(page, 'Chat')).toBeVisible();
   await expect(page.getByText('Opening your closet')).toHaveCount(0);
 }
 const tab = (page: Page, name: string | RegExp) => page.getByRole('navigation').getByRole('link', { name });
+const openSettings = async (page: Page) => { await tab(page, /Closet/).click(); await page.getByRole('link', { name: 'Settings' }).click(); };
 const toReview = async (page: Page) => { await tab(page, /Closet/).click(); await page.getByRole('link', { name: 'to review' }).click(); };
 const photoAction = async (page: Page, name: string) => {
   await page.getByRole('button', { name: 'Photos', exact: true }).click();
@@ -128,7 +129,7 @@ test('add 10 photos, group with undo, set details for several, and reopen', asyn
   await photoAction(again, 'Move to its own item');
   await expect(strip).toHaveCount(0);
 
-  await tab(again, 'Settings').click();
+  await openSettings(again);
   await expect(again.getByText('Photo storage')).toBeVisible();
   await again.getByRole('button', { name: 'Sign out' }).click();
   await expect(again.getByLabel('Password')).toBeVisible();
@@ -323,7 +324,7 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   await page.reload();
   await expect(tiles(page)).toHaveCount(3);
   await expect(page.getByText('Navy and white boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(3);
-  await tab(page, 'Settings').click();
+  await openSettings(page);
   await expect(page.getByText('of $5 used this month')).toBeVisible();
   await page.getByText('used this month').scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'test-results/suggest-settings.png' });
@@ -408,7 +409,7 @@ test('search, filter, archive, and undo in the closet', async ({ page, request }
   await tiles(page).first().click();
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
   await expect(tiles(page)).toHaveCount(1);
-  await tab(page, 'Settings').click();
+  await openSettings(page);
   await page.getByRole('link', { name: 'Archive' }).click();
   await tiles(page).click();
   await page.getByRole('button', { name: 'Restore (1)' }).click();
@@ -500,7 +501,7 @@ test('name an item and find it, with the bottom bar always in place and nothing 
   }
   await page.reload();
   await expect(page.locator('.grid.cols5').first()).toBeVisible();
-  await tab(page, 'Settings').click();
+  await openSettings(page);
   await page.getByRole('group', { name: 'Items per row' }).getByRole('button', { name: '2' }).click();
   await check();
   await tab(page, 'Closet').click();
@@ -592,6 +593,90 @@ test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
   await expect(tiles(page)).toHaveCount(1);
   await tab(page, 'Closet').click();
   await expect(tiles(page)).toHaveCount(4);
+});
+
+test('chat about the closet, save an outfit it suggests, and start over', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
+  await pick(page).setInputFiles(await photos(page, 3, 'cutout'));
+  await uploaded(page, 3);
+  await details(request, [{ type: 'T-shirt', color: 'White' }, { type: 'Jeans', color: 'Blue' }, { type: 'Coat' }]);
+  await page.goto('');
+  await page.reload();
+  await expect(tiles(page)).toHaveCount(3);
+  await tab(page, 'Chat').click();
+  const box = page.getByLabel('Message', { exact: true });
+  const sent: { itemIds: string[]; sheets: string[]; messages: { role: string }[] }[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('/chat') && r.method() === 'POST') sent.push(r.postDataJSON()); });
+  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await box.fill('What goes with my jeans? fake:slow');
+  await box.press('Enter');
+  await expect(page.getByText('Claude is thinking')).toBeVisible();
+  // Looking around while Claude thinks does not lose the answer.
+  await tab(page, 'Closet').click();
+  await tab(page, 'Chat').click();
+  await expect(page.getByText('You said: What goes with my jeans?')).toBeVisible({ timeout: 25_000 });
+  const look = page.getByRole('region', { name: 'Easy Weekend' });
+  await expect(look.locator('.tile img')).toHaveCount(2);
+  await page.screenshot({ path: 'test-results/chat.png' });
+
+  // Claude gets one sheet with every piece whole on gray, and a number above each.
+  expect(sent[0].sheets).toHaveLength(1);
+  expect(sent[0].itemIds).toHaveLength(3);
+  const seen = await page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/jpeg;base64,${b64}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+    const x = c.getContext('2d')!;
+    x.drawImage(img, 0, 0);
+    const at = (px: number, py: number) => x.getImageData(px, py, 1, 1).data[0];
+    const dark = (left: number) => x.getImageData(left, 0, 60, 28).data.some((v, i) => i % 4 === 0 && v < 60);
+    return { size: [c.width, c.height], middles: [0, 1, 2, 3].map((i) => at(i * 224 + 112, 154)), corner: at(12, 60), numbers: [0, 1, 2, 3].map((i) => dark(i * 224)) };
+  }, sent[0].sheets[0]);
+  expect(seen.size).toEqual([1120, 280]);
+  for (const m of seen.middles.slice(0, 3)) expect(m).toBeGreaterThan(235);
+  for (const gray of [seen.middles[3], seen.corner]) expect(Math.abs(gray - 196)).toBeLessThan(6);
+  expect(seen.numbers).toEqual([true, true, true, false]);
+
+  await look.getByRole('button', { name: 'Save outfit' }).click();
+  await expect(page.getByText('Outfit saved')).toBeVisible();
+  await look.getByRole('link', { name: 'Open saved outfit' }).click();
+  await expect(page.getByRole('heading', { name: 'Easy Weekend' })).toBeVisible();
+  await expect(tiles(page)).toHaveCount(2);
+  await tab(page, 'Chat').click();
+
+  // A problem is explained and can be tried again. Asking something else instead also works.
+  await box.fill('fake:credit');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.getByText('out of credit')).toBeVisible();
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => sent.length).toBe(3);
+  await expect(page.getByText('out of credit')).toBeVisible();
+  await box.fill('Less formal');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.getByText('You said: Less formal')).toBeVisible();
+  expect(sent[3].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+  expect(sent[3].sheets).toEqual(sent[0].sheets);
+
+  // The box stays above the bottom bar, and nothing touches the edges.
+  const [ask, bar] = [(await page.locator('.ask').boundingBox())!, (await page.getByRole('navigation').boundingBox())!];
+  expect(Math.abs(ask.y + ask.height - bar.y)).toBeLessThanOrEqual(1);
+  for (const e of await page.locator('.chat p, .chat img, .chat button, .ask textarea, .ask button').all()) {
+    const r = (await e.boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(16);
+    expect(r.x + r.width).toBeLessThanOrEqual(page.viewportSize()!.width - 16);
+  }
+  await page.getByRole('button', { name: 'New chat' }).click();
+  await expect(page.getByText('You said')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText('You said: Less formal')).toBeVisible();
+  await page.getByRole('button', { name: 'New chat' }).click();
+  await tab(page, 'Closet').click();
+  await expect(tiles(page)).toHaveCount(3);
+  await page.screenshot({ path: 'test-results/chat-closet.png' });
 });
 
 test('the closet opens without a connection, view only', async ({ request, baseURL }, info) => {

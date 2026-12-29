@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { GROUPS } from '../../shared/lists';
 import { packingIds } from '../../shared/plans';
 import type { Field, Group } from '../../shared/lists';
+import type { Chat } from './chat';
 import { usePinch } from './pinch';
 import { api, deleteForever } from './api';
 import type { Closet, Item } from './api';
@@ -17,7 +18,7 @@ import { Icon, Sheet, Swatch, Tile, message, plural } from './ui';
 export type Toast = { text: string; undo?: () => Promise<unknown> };
 export type Shared = {
   closet: Closet; update: (f: (c: Closet) => Closet) => void; reload: () => Promise<void>; say: (t: Toast) => void; offline: boolean;
-  panel: ReactNode; helper: Helper; adding: boolean; add: (to?: Target) => void; view: View; setView: (v: View) => void;
+  panel: ReactNode; helper: Helper; adding: boolean; add: (to?: Target) => void; view: View; setView: (v: View) => void; chat: Chat;
 };
 
 // Said before deleting items, so an outfit or trip never loses something by surprise.
@@ -219,7 +220,7 @@ export function Browser({ items, waiting = [], view, setView, bar, extra, picked
               value={view.text} onChange={(e) => setView({ ...view, text: e.target.value })} />
             {view.text && <button type="button" className="square" aria-label="Clear search" onClick={() => setView({ ...view, text: '' })}><Icon name="x" /></button>}
           </div>
-          <button type="button" className={`filter${on ? ' on' : ''}`} aria-label={on ? `Filter, ${on} on` : 'Filter'} onClick={() => setFiltering(true)}><Icon name="filter" />Filter{on > 0 && ` ${on}`}</button>
+          <button type="button" className={`filter${on ? ' on' : ''}`} aria-label={on ? `Filter, ${on} on` : 'Filter'} onClick={() => setFiltering(true)}><Icon name="filter" />{on > 0 && on}</button>
           {extra}
         </form>
       )}
@@ -272,6 +273,7 @@ export function ClosetPage(props: Shared) {
   const adding = withSuggestions(closet).length;
   const pick = usePicking(props, typed.filter((i) => matches(i, view)), 'closet');
   const picking = selecting && !offline && typed.length > 0;
+  const gear = <a className="filter" href="#/settings" aria-label="Settings"><Icon name="settings" /></a>;
   return (
     <>
       <h1><span>Closet</span><small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
@@ -279,9 +281,10 @@ export function ClosetPage(props: Shared) {
       {waiting + adding > 0 && !picking && <a className="banner" href="#/review"><span>{waiting ? <><b>{plural(waiting, 'new item')}</b> to review</> : <><b>{plural(adding, 'suggestion')}</b> to review</>}</span><Icon name="right" /></a>}
       {typed.length > 0 && (
         <Browser items={typed} waiting={picking ? [] : untyped} view={view} setView={setView} bar={picking && pick.head(() => setSelecting(false))} picked={picking ? pick.picked : undefined}
-          extra={!offline && <button type="button" className="filter" onClick={() => setSelecting(true)}>Select</button>}
+          extra={<>{!offline && <button type="button" className="filter" onClick={() => setSelecting(true)}>Select</button>}{gear}</>}
           onTap={(id) => (picking ? pick.toggle(id) : void (location.hash = `#/item/${id}`))} />
       )}
+      {!typed.length && <div className="finder end">{gear}</div>}
       {!typed.length && !waiting && !props.adding && (
         <div className="empty"><p>Your closet is empty.</p>
           {!offline && <button className="main" onClick={() => props.add()}>Add photos</button>}</div>

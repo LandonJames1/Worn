@@ -5,12 +5,44 @@ const errors: Record<string, [number, string, string]> = {
   key: [401, 'authentication_error', 'invalid x-api-key'],
   image: [400, 'invalid_request_error', 'Could not process image'],
 };
+const json = (status: number, value: unknown) =>
+  new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', 'x-should-retry': 'false' } });
+
+// In the chat, the words of the last message choose the answer. The reply says what Claude was given, so tests can check it.
+type Block = { type: string; text?: string; cache_control?: object };
+async function fakeChat(body: { model: string; messages: { role: string; content: string | Block[] }[] }) {
+  const first = body.messages[0].content as Block[];
+  const last = body.messages.at(-1)!.content as Block[];
+  const said = last.at(-1)!.text!;
+  const asked = said.match(/fake:(\w+)/)?.[1] ?? '';
+  if (errors[asked]) {
+    const [status, type, message] = errors[asked];
+    return json(status, { type: 'error', error: { type, message } });
+  }
+  if (asked === 'slow') await new Promise((r) => setTimeout(r, 12_000));
+  const turns = body.messages.map((m) => m.role[0]).join('');
+  const pieces = first[0].text!.split('\n').slice(1);
+  const answer = {
+    reply: asked === 'echo' ? JSON.stringify({ turns, pieces, sheets: first.filter((b) => b.type === 'image').length, cached: first.findIndex((b) => b.cache_control), now: last.at(-2)!.text, before: body.messages.at(-2)?.content }) : `You said: ${said}`,
+    cards: [
+      { kind: 'outfit', name: 'Easy Weekend', items: [2, 1, 1, 999, 0], note: 'The colors sit well together.' },
+      { kind: 'items', name: 'Nearly The Same', items: [1], note: 'These do the same job.' },
+      { kind: 'items', name: 'Not Real', items: [999], note: 'Made up.' },
+    ],
+  };
+  return json(200, {
+    id: 'msg_fake', type: 'message', role: 'assistant', model: body.model,
+    content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: asked === 'broken' ? '{"reply":' : JSON.stringify(answer) }],
+    stop_reason: asked === 'refusal' ? 'refusal' : asked === 'schema' ? 'schema_enforcement_failed' : 'end_turn', stop_sequence: null,
+    usage: { input_tokens: 100, cache_creation_input_tokens: 1000, cache_read_input_tokens: 10000, output_tokens: 200 },
+  });
+}
+
 export const fakeClaude: typeof fetch = async (_url, init) => {
   const body = JSON.parse(String(init?.body));
+  if (body.model !== 'claude-haiku-5-5') return fakeChat(body);
   const image = Buffer.from(body.messages[0].content[0].source.data, 'base64').toString('latin1');
   const asked = image.match(/fake:(\w+)/)?.[1] ?? '';
-  const json = (status: number, value: unknown) =>
-    new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', 'x-should-retry': 'false' } });
   if (errors[asked]) {
     const [status, type, message] = errors[asked];
     return json(status, { type: 'error', error: { type, message } });

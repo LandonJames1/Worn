@@ -5,10 +5,13 @@ import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { FIELDS, SUGGESTED, TEXT_LIMIT, TYPES, allowed, choicesFor, suits } from '../shared/lists';
+import { FIELDS, SUGGESTED, TEXT_LIMIT, TYPES, allowed, choicesFor, sayColors, suits } from '../shared/lists';
 import type { Field, Suggestion } from '../shared/lists';
 import { MONTHLY_LIMIT_DOLLARS, NOTHING, VERSION, claudeReady, explain, suggestDetails } from './claude';
 import type { PhotoKind } from './claude';
+import { chat } from './chat';
+import { MOST_CHARS, MOST_SHEETS, PER_SHEET } from '../shared/chat';
+import type { ChatMessage } from '../shared/chat';
 import type { Outfit, Plans, Trip } from '../shared/plans';
 import type { Backup, BackupItem, BackupPhoto } from '../shared/backup';
 
@@ -729,6 +732,69 @@ const idList = (v: unknown, most: number): string[] | null =>
   (Array.isArray(v) && v.length <= most && v.every(isUuid) ? [...new Set(v as string[])] : null);
 const isDay = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v));
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+// Checks a chat from the phone: questions and answers in turn, ending with a question. Chats are not stored.
+function readChat(v: unknown): ChatMessage[] | null {
+  if (!Array.isArray(v) || !v.length || v.length > 400 || v.length % 2 === 0) return null;
+  const read = v.map((m, i): ChatMessage | null => {
+    const said = text(m?.text);
+    if (i % 2 === 0) return m?.role === 'user' && said && said.length <= MOST_CHARS ? { role: 'user', text: said } : null;
+    if (m?.role !== 'assistant' || said.length > 20_000 || !Array.isArray(m.cards) || m.cards.length > 50) return null;
+    const cards = (m.cards as Record<string, unknown>[]).map((k) => ({
+      kind: k?.kind === 'outfit' ? 'outfit' as const : 'items' as const, name: text(k?.name).slice(0, 80), note: text(k?.note).slice(0, 1000), itemIds: idList(k?.itemIds, 1000) ?? [],
+    }));
+    return { role: 'assistant', text: said, cards };
+  });
+  return read.every((m) => m !== null) ? read : null;
+}
+
+app.post('/chat', async (c) => {
+  const body = await readBody(c);
+  const itemIds = idList(body.itemIds, MOST_SHEETS * PER_SHEET);
+  const messages = readChat(body.messages);
+  const sheets = body.sheets as string[];
+  if (!itemIds || !messages || !body.today || !isDay(body.today) || !Array.isArray(sheets) || sheets.length !== Math.ceil(itemIds.length / PER_SHEET)
+    || !sheets.every((s) => typeof s === 'string' && s.length <= MAX_ASK_CHARS && /^\/9j\/[\w+/]*=*$/.test(s))) return fail(c, 400, 'That message could not be sent');
+  if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
+  if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Chat is paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
+  const [{ rows }, guesses, { outfits }] = await Promise.all([
+    pool.query(`select id, ${FIELDS.join(', ')} from items where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [itemIds]),
+    suggestions(), plans(),
+  ]);
+  // What the owner entered, then what Claude guessed for the blanks, marked as a guess.
+  const known = new Map<string, string>(rows.map((i) => [i.id, FIELDS.flatMap((f) => {
+    const value = i[f] ?? guesses.get(i.id)?.suggestion?.[f];
+    return value ? [`${f}: ${f === 'color' ? sayColors(value) : value}${i[f] ? '' : '?'}`] : [];
+  }).join('; ') || 'No details yet']));
+
+  const ask = async () => {
+    try {
+      const { answer, refused, usage } = await chat({ itemIds, sheets, messages, today: body.today as string, known, outfits });
+      await pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
+        ['chat', usage.model, usage.input, usage.output, usage.dollars]);
+      const spent = await spentThisMonth();
+      return answer ? { ...answer, spent } : { error: refused ? 'Claude would not answer that. Try asking another way.' : 'Claude did not finish its answer. Try again.', spent };
+    } catch (e) {
+      console.warn('Claude chat failed:', e instanceof Error ? e.message : e);
+      return { error: explain(e).error };
+    }
+  };
+  // An iPhone gives up on a request that stays silent for a minute. Spaces keep it open and are ignored when the answer is read.
+  const encoder = new TextEncoder();
+  let beat: ReturnType<typeof setInterval>;
+  return c.body(new ReadableStream({
+    async start(out) {
+      const send = (s: string) => { try { out.enqueue(encoder.encode(s)); } catch { /* The phone went away. */ } };
+      send(' ');
+      beat = setInterval(() => send(' '), 5000);
+      const answer = await ask();
+      clearInterval(beat);
+      send(JSON.stringify(answer));
+      try { out.close(); } catch { /* Already closed. */ }
+    },
+    cancel() { clearInterval(beat); },
+  }), 200, { 'content-type': 'application/json' });
+});
 
 function readOutfit(v: unknown): Omit<Outfit, 'createdAt'> | null {
   const o = (v ?? {}) as Outfit;

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api, ApiError, isSignedIn, keepForOffline, savedCloset, signIn, whenSignedOut } from './api';
 import type { Closet } from './api';
 import { clearJob, currentJob } from './backup';
+import { ChatPage, chatOpen, useChat } from './chat';
 import { ArchivePage, ClosetPage, ReviewPage } from './closet';
 import type { Shared, Toast } from './closet';
 import { EVERYTHING } from './filter';
@@ -93,8 +94,14 @@ function App() {
       } else setError(message(e));
     }
   }, []);
+  const update = (f: (c: Closet) => Closet) => setCloset((c) => {
+    const next = c && f(c);
+    if (next) void keepForOffline(next);
+    return next;
+  });
+  const chat = useChat(closet, update);
   const helper = useSuggestions(closet, setCloset, reload, running || offline || !!error);
-  useEffect(() => whenSignedOut(() => { clearJob(); setSignedIn(false); setCloset(null); setError(''); setUploads([]); setToast(null); setView(EVERYTHING); setOffline(false); location.hash = ''; }), []);
+  useEffect(() => whenSignedOut(() => { clearJob(); setSignedIn(false); setCloset(null); setError(''); setUploads([]); setToast(null); setView(EVERYTHING); setOffline(false); chat.clear(); location.hash = ''; }), []);
   useEffect(() => {
     if (!signedIn) return;
     // Show the closet saved on the phone right away, then bring it up to date.
@@ -165,9 +172,9 @@ function App() {
     }
   };
   const [, kind, id, part] = hash.match(/^#\/(item|outfit|trip)\/([\w-]+)(?:\/(\w+))?$/) ?? [];
-  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/trips', '#/archive': '#/settings', '#/settings': '#/settings' } as Record<string, string>;
+  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/trips', '#/archive': '#/', '#/settings': '#/', '#/chat': '#/chat' } as Record<string, string>;
   const item = kind === 'item' ? closet?.items.find((i) => i.id === id) : undefined;
-  const page = kind === 'outfit' ? '#/outfits' : kind === 'trip' ? '#/trips' : item?.archived ? '#/settings' : pages[hash] ?? '#/';
+  const page = kind === 'outfit' ? '#/outfits' : kind === 'trip' ? '#/trips' : pages[hash] ?? '#/';
   const waiting = closet?.items.filter((i) => !i.type && !i.archived).length ?? 0;
   // Tapping the page you are already on goes back to its top.
   const tab = (href: string, name: string, icon: IconName, badge = 0) => (
@@ -175,12 +182,7 @@ function App() {
       onClick={() => { if ((hash || '#/') === href) scrollTo({ top: 0, behavior: 'smooth' }); }}>
       <Icon name={icon} />{badge > 0 && <i>{badge > 99 ? '99+' : badge}</i>}<span>{name}</span></a>
   );
-  const update = (f: (c: Closet) => Closet) => setCloset((c) => {
-    const next = c && f(c);
-    if (next) void keepForOffline(next);
-    return next;
-  });
-  const shared: Shared | null = closet && { closet, update, reload, say: setToast, offline, panel, helper, adding: running, add, view, setView };
+  const shared: Shared | null = closet && { closet, update, reload, say: setToast, offline, panel, helper, adding: running, add, view, setView, chat };
   const show = (p: Shared) => {
     const gone = <div className="empty"><p>That is no longer here.</p><a className="main" href={page}>Go back</a></div>;
     if (kind === 'item') return <ItemPage key={id} {...p} item={item} />;
@@ -197,7 +199,7 @@ function App() {
       if (part === 'outfits' && !offline) return <TripOutfits key={hash} {...p} trip={trip} />;
       return <TripPage key={id} {...p} trip={trip} />;
     }
-    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/settings': SettingsPage }[hash] ?? ClosetPage;
+    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/settings': SettingsPage, '#/chat': ChatPage }[hash] ?? ClosetPage;
     return <Page {...p} />;
   };
   return (
@@ -223,7 +225,7 @@ function App() {
         {tab('#/outfits', 'Outfits', 'outfits')}
         <button aria-label="Add photos" disabled={offline || !closet} onClick={() => add()}><Icon name="plus" /><span>Add</span></button>
         {tab('#/trips', 'Trips', 'trips')}
-        {tab('#/settings', 'Settings', 'settings')}
+        {tab('#/chat', 'Chat', 'chat')}
       </nav>
       {toast && (
         <div className="toast" role="status"><span>{toast.text}</span>
@@ -242,7 +244,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   // Look for a new version each time the app is opened, and switch to it unless photos are uploading or details are being edited.
   const hadVersion = !!navigator.serviceWorker.controller;
   let updated = false;
-  const refresh = () => { if (updated && !uploading && !currentJob() && !document.querySelector('dialog[open]')) location.reload(); };
+  const refresh = () => { if (updated && !uploading && !currentJob() && !chatOpen() && !document.querySelector('dialog[open]')) location.reload(); };
   navigator.serviceWorker.addEventListener('controllerchange', () => { updated = hadVersion; refresh(); });
   navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).then((reg) => {
     document.addEventListener('visibilitychange', () => {

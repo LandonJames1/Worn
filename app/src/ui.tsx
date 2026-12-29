@@ -14,6 +14,7 @@ const ICONS = {
   stack: 'M6 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM8 4h10a2 2 0 0 1 2 2v10',
   outfits: 'M8 3 3 6l1.5 4L7 9v3h10V9l2.5 1L21 6l-5-3a4 4 0 0 1-8 0zM8 15v6M16 15v6M8 15h8M12 15v6',
   trips: 'M4 8h16v12H4zM9 8V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M8.5 8v12M15.5 8v12',
+  chat: 'M4 5h16v11.5h-9L6.5 20.5v-4H4z', send: 'M12 20V5M5.5 11.5 12 5l6.5 6.5',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', photos: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   search: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l5 5', filter: 'M4 7h16M7 12h10M10 17h4',

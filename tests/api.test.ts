@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/unknown'],
   ];
   await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -401,6 +401,54 @@ test('Claude suggests without changing the item, is asked once, and stops clearl
   for (const image of ['', 'aGVsbG8=', `/9j/${'A'.repeat(1_600_000)}`]) expect((await ask(b, image)).status).toBe(400);
   // Deleting a photo with a suggestion still works.
   expect((await call('/delete', { photoIds: [a] })).status).toBe(200);
+}, 60_000);
+
+test('chat sees the closet, only answers with real clothes, and changes nothing', async () => {
+  type Answer = { text?: string; cards?: { kind: string; name: string; note: string; itemIds: string[] }[]; spent: number; error?: string };
+  const sheet = Buffer.from(jpeg).toString('base64');
+  const [a, b, c] = await Promise.all([upload(), upload(), upload()].map(async (p) => (await itemOf(await p)).id));
+  await call('/items/details', { itemIds: [a], set: { name: 'Old Tee', type: 'T-shirt', color: 'Navy, White' } });
+  await call('/items/archive', { itemIds: [c], archived: true });
+  const outfit = crypto.randomUUID();
+  await call('/outfits/save', { id: outfit, name: 'Friday', itemIds: [b, a] });
+  const send = async (over: object = {}) => call('/chat', { itemIds: [a, b, c], sheets: [sheet], today: '2026-12-28', messages: [{ role: 'user', text: 'hello' }], ...over });
+  const said = async (text: string) => (await (await send({ messages: [{ role: 'user', text }] })).json()) as Answer;
+  const before = (await (await call('/items')).json() as { ai: { spent: number } }).ai.spent;
+  const stored = JSON.stringify(await (await call('/export')).json().then((x) => { const { savedAt: _, ...rest } = x as { savedAt: string }; return rest; }));
+
+  const first = await said('hello');
+  expect(first.text).toBe('You said: hello');
+  // Numbers that are not in the closet are dropped, and so is a card with nothing left in it.
+  expect(first.cards).toEqual([
+    { kind: 'outfit', name: 'Easy Weekend', note: 'The colors sit well together.', itemIds: [b, a] },
+    { kind: 'items', name: 'Nearly The Same', note: 'These do the same job.', itemIds: [a] },
+  ]);
+  // 100 new, 1,000 saved for reuse, and 10,000 reused tokens in, 200 out.
+  expect(first.spent - before).toBeCloseTo(0.0002 + 0.0025 + 0.001 + 0.002, 6);
+
+  const messages = [{ role: 'user', text: 'hello' }, { role: 'assistant', text: first.text, cards: first.cards }, { role: 'user', text: 'fake:echo' }];
+  const echo = JSON.parse(((await (await send({ messages })).json()) as Answer).text!);
+  expect(echo).toMatchObject({ turns: 'uau', sheets: 1, cached: 2 });
+  expect(echo.pieces).toEqual(['1. name: Old Tee; type: T-shirt; color: Navy and white', '2. No details yet', '3. No longer in the closet']);
+  expect(echo.now).toContain('2026-12-28');
+  expect(echo.now).toContain('- Friday: 2, 1');
+  expect(JSON.parse(echo.before)).toMatchObject({ reply: 'You said: hello', cards: [{ items: [2, 1] }, { items: [1] }] });
+  // A long chat drops its start, and still begins with a question that has the closet in it.
+  const long = [...Array.from({ length: 20 }, () => messages.slice(0, 2)).flat(), messages[2]];
+  expect(JSON.parse(((await (await send({ messages: long })).json()) as Answer).text!)).toMatchObject({ turns: `${'ua'.repeat(10)}u`, sheets: 1 });
+
+  for (const [say, words] of [['credit', 'out of credit'], ['key', 'did not accept the key'], ['refusal', 'would not answer'], ['broken', 'did not finish'], ['schema', 'did not finish']]) {
+    const answer = await said(`fake:${say}`);
+    expect(answer.error, say).toContain(words);
+    expect(answer.cards).toBeUndefined();
+  }
+  const bad = [{ messages: [] }, { messages: messages.slice(0, 2) }, { messages: [{ role: 'user', text: ' ' }] }, { messages: [{ role: 'user', text: 'x'.repeat(2001) }] },
+    { messages: [{ role: 'system', text: 'hi' }] }, { sheets: [] }, { sheets: [sheet, sheet] }, { sheets: ['aGVsbG8='] }, { itemIds: ['x'] }, { today: 'soon' }, { today: null }];
+  for (const over of bad) expect((await send(over)).status, JSON.stringify(over).slice(0, 80)).toBe(400);
+  const { savedAt: _, ...after } = await (await call('/export')).json() as { savedAt: string };
+  expect(JSON.stringify(after)).toBe(stored);
+  await call('/outfits/delete', { id: outfit });
+  expect((await call('/delete', { itemIds: [a, b, c] })).status).toBe(200);
 }, 60_000);
 
 test('signing out ends the session', async () => {

@@ -11,7 +11,7 @@ export const MONTHLY_LIMIT_DOLLARS = 5;
 // Automated tests use made-up answers, so they never cost anything.
 const fake = process.env.CLAUDE_FAKE === 'yes';
 export const claudeReady = fake || !!process.env.ANTHROPIC_API_KEY;
-const claude = claudeReady
+export const claude = claudeReady
   ? new Anthropic({ timeout: 30_000, maxRetries: 1, ...(fake && { apiKey: 'fake', fetch: fakeClaude }) })
   : null;
 

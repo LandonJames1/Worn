@@ -15,7 +15,10 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Step 6 (real use): under way. The owner does not want a separate test app, so on 2026-12-28 the closet they had been using in Worn Test, with 114 items, became the real one at `/Worn/`.
 - Step 7 (outfits) and Step 8 (trips): built 2026-12-28, waiting for the owner to test and approve.
 - Claude, Step A (suggested details), with fit, sleeves, and label reading: built 2026-12-28. The owner added their key and it works. Waiting for them to approve.
-- Claude, Step B (outfit help): the owner likes the idea. Not started. First ask what they want help with most.
+- Claude, Step B (chat), approved 2026-12-28, in three parts. Stop after each one for the owner to test:
+  1. Chat, closet advice (what is missing, what there is too much of), and outfits: built 2026-12-28, waiting for the owner to test. Tested only with made-up answers, so real answers and their cost are not checked yet.
+  2. Weather: not started. The owner types their city in Settings. Forecasts from Open-Meteo, which is free and needs no key. It is only ever sent a city.
+  3. Trips planned by Claude, which fill in the existing packing list: not started.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -35,7 +38,9 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - I fill in details in a review grid, where I can edit several items at once.
 - Claude suggests a name, type, fit, sleeves, color, pattern, brand, and material for new photos, and reads brand, size, and material from label photos. Suggestions are stored apart from the item and only count once I accept them. Accepting fills blanks and never replaces what I entered.
 - Clothing photos may be sent to Anthropic for this.
-- Claude may cost up to $5 a month, and as little as possible. Use the cheapest model that does the job: Claude Haiku 5.5 for details.
+- Claude may cost up to $5 a month, and as little as possible. Use the cheapest model that does the job: Claude Haiku 5.5 for details, and one step up, Claude Sonnet 5.6, for the chat.
+- Chats are not saved. A chat lasts until New chat is tapped or the app closes.
+- In the chat Claude only suggests. Nothing is saved, changed, or archived until the owner taps.
 - Long-term goal: the app should help me dress better, not just track my closet.
 - Brand and size are optional. I may add them later.
 - A label photo is optional and can be added any time. I type in any label details myself.
@@ -60,7 +65,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - No help text anywhere: no instructions, tips, or explanations on any screen. Only status, errors, and questions before deleting or restoring.
 - Pop-ups show at the top of the screen for 1.5 seconds, or 3 if they have Undo or a long message. The upload message clears itself after 3.
 - Nothing on a page touches the edges of the screen, least of all photos.
-- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Trips, Settings. No back arrows or buttons at the top that scroll away. Review opens from the closet when something is waiting. Archive is in Settings.
+- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Trips, Chat. Settings is a gear in the closet's search row, which stays in place while scrolling. No back arrows or buttons at the top that scroll away. Review opens from the closet when something is waiting. Archive is in Settings.
 - An item's page title is its name, or a description such as "White T-shirt" if it has none. The name is not repeated in the details.
 - Item, outfit, and trip pages have one row of matching buttons. Every photo action is in one list under Photos.
 - Light and dark mode, following the iPhone setting.
@@ -180,6 +185,9 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Claude is asked once per new item, about its main photo, after uploading. It is asked once about each photo marked as a label, sent at up to 1400 pixels so small print is readable. A label's answer wins over the garment's, and its exact fabric may be offered in place of a material without percentages. The phone sends a temporary JPEG of up to 1120 pixels on gray, because a cutout's saved colors do not show its shape. The answer is reused, even after grouping. The first real request cost $0.00012, with the first, simpler question. The current one uses a larger photo and lets Claude think, so it costs more. Not measured yet.
 - The server stops asking once $5 is recorded in a calendar month (UTC). Each area counts separately, so the spending limit in the Claude Console is the real cap.
 - Suggestions are not included in backups.
+- Chat: the phone draws every piece that is not archived on numbered sheets, 20 to a sheet, from the thumbnails it already has, and sends them with each message. The server adds the details and saved outfits, and drops any piece Claude names that is not in the closet. The sheets are reused by Claude at a lower price for 5 minutes, so the first message of a chat costs the most. Nothing about a chat is stored except its cost.
+- An iPhone may give up on a request that is silent for a minute, so `/chat` sends spaces while Claude thinks. This means its errors arrive as `error` in a normal answer.
+- An app update waits while a chat is open, because it would end the chat.
 - Colors share one text field, as "Navy, White". Items from before 2026-12-28 with one color needed no change.
 - A filled-in detail is only offered something that adds to it: more colors that include the current ones, or a label's exact fabric or brand. Items already in the closet are listed under Suggestions in Review only if Claude was asked after their last change.
 - `VERSION` in `api/claude.ts` goes up when a question improves. Every item is then asked about once more, at a few cents for the whole closet. Dismissed suggestions stay dismissed until then.
