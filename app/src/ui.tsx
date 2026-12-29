@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { loadFull, loadThumb } from './api';
-import type { Item, Version } from './api';
+import type { Item, Shown } from './api';
 import type { Part } from './cutout';
 import { COLORS, sayColors } from '../../shared/lists';
 
@@ -76,8 +76,8 @@ function Picture({ load, alt = '' }: { load: () => Promise<Part>; alt?: string }
     </span>
   );
 }
-export const Thumb = ({ photo }: { photo: Version }) => <Picture key={photo.id} load={() => loadThumb(photo)} />;
-export const Full = ({ photo }: { photo: Version }) => <Picture key={photo.id} load={() => loadFull(photo)} alt="Full size photo" />;
+export const Thumb = ({ photo }: { photo: Shown }) => <Picture key={photo.id} load={() => loadThumb(photo)} />;
+export const Full = ({ photo }: { photo: Shown }) => <Picture key={photo.id} load={() => loadFull(photo)} alt="Full size photo" />;
 
 export function Tile({ item, picking, picked, onClick, lead, caption = true, note, noteName }: {
   item: Item; picking?: boolean; picked?: boolean; onClick: () => void; lead?: boolean; caption?: boolean; note?: string; noteName?: string | null;

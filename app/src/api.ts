@@ -1,6 +1,8 @@
 import type { Details, Suggestion } from '../../shared/lists';
 import type { Plans } from '../../shared/plans';
 import type { Place } from '../../shared/weather';
+import { NO_STYLE } from '../../shared/style';
+import type { Style } from '../../shared/style';
 import type { Part } from './cutout';
 
 const API = import.meta.env.VITE_API_URL as string;
@@ -9,9 +11,13 @@ const TOKEN_KEY = `worn-token:${BASE}`;
 const PHOTO_CACHE = `worn-photos-2:${BASE}`;
 
 export type Version = { id: string; kind: 'garment' | 'label'; width: number | null; height: number | null; thumbUrl: string; thumbMaskUrl: string | null };
+// Anything that can be shown as a photo.
+export type Shown = Omit<Version, 'kind'>;
+// A photo of an outfit the owner likes. It is not part of the closet.
+export type Look = Shown & { note: string | null };
 export type Photo = Version & { earlier: Version[] };
 export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[]; suggestion?: Suggestion | null; guess?: Pick<Suggestion, 'brand' | 'material'> | null; toAsk?: string[]; news?: boolean };
-export type Closet = { items: Item[]; storage: { used: number; limit: number }; ai?: { ready: boolean; spent: number; limit: number } } & Plans;
+export type Closet = { items: Item[]; storage: { used: number; limit: number }; ai?: { ready: boolean; spent: number; limit: number }; style: Style; looks: Look[] } & Plans;
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -98,8 +104,8 @@ const CLOSET_KEY = `${BASE}photo-cache/closet`;
 export async function savedCloset(): Promise<Closet | null> {
   try {
     const hit = await (await caches.open(PHOTO_CACHE)).match(CLOSET_KEY);
-    // A closet saved by an older version of the app has no outfits or trips.
-    return hit ? { outfits: [], trips: [], ...(await hit.json()) } : null;
+    // A closet saved by an older version of the app does not have all of these.
+    return hit ? { outfits: [], trips: [], style: NO_STYLE, looks: [], ...(await hit.json()) } : null;
   } catch { return null; }
 }
 
@@ -113,8 +119,8 @@ export async function keepForOffline(closet: Closet) {
     await cache.put(CLOSET_KEY, new Response(JSON.stringify(closet)));
     if (!isSignedIn()) return void (await clearPhotos());
     const saved = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
-    const photos = closet.items.flatMap((i) => i.photos);
-    const known = new Set(photos.flatMap((p) => [p.id, ...p.earlier.map((e) => e.id)]));
+    const photos: Shown[] = [...closet.items.flatMap((i) => i.photos), ...closet.looks];
+    const known = new Set([...photos.map((p) => p.id), ...closet.items.flatMap((i) => i.photos.flatMap((p) => p.earlier.map((e) => e.id)))]);
     // Remove photos that were deleted from another device.
     for (const path of saved) {
       const id = path.match(/photo-cache\/([\w-]+)\/(color|mask)$/)?.[1];
@@ -146,7 +152,7 @@ async function downloadPart(url: string, maskUrl: string | null): Promise<Part> 
 }
 type Links = { url: string; maskUrl: string | null; thumbUrl: string; thumbMaskUrl: string | null };
 
-export async function loadThumb(photo: Version): Promise<Part> {
+export async function loadThumb(photo: Shown): Promise<Part> {
   try {
     const cache = await caches.open(PHOTO_CACHE);
     const [color, mask] = await Promise.all([cache.match(thumbKey(photo.id, 'color')), cache.match(thumbKey(photo.id, 'mask'))]);
@@ -162,7 +168,7 @@ export async function loadThumb(photo: Version): Promise<Part> {
 }
 
 // Without a connection, the small copy on the phone is better than nothing.
-export async function loadFull(photo: Version): Promise<Part> {
+export async function loadFull(photo: Shown): Promise<Part> {
   try {
     const links = await api<Links>(`/photos/${photo.id}/url`);
     return await downloadPart(links.url, links.maskUrl);

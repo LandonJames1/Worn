@@ -8,6 +8,8 @@ import { ArchivePage, ClosetPage, ReviewPage } from './closet';
 import type { Shared, Toast } from './closet';
 import { EVERYTHING } from './filter';
 import { ItemPage } from './item';
+import { StylePage } from './mystyle';
+import { MOST_LOOKS } from '../../shared/style';
 import { OutfitEditor, OutfitPage, OutfitsPage } from './outfits';
 import { SettingsPage } from './settings';
 import { TripItems, TripOutfits, TripPage, TripsPage } from './trips';
@@ -152,7 +154,7 @@ function App() {
       <p><b>{finished} of {plural(uploads.length, 'photo')} uploaded</b>
         {!running && !failed.length && <button className="square" aria-label="Dismiss" onClick={() => setUploads([])}><Icon name="x" /></button>}</p>
       {(running || failed.length > 0) && <progress value={finished} max={uploads.length} />}
-      {!running && already > 0 && <p>{already === 1 ? '1 photo was' : `${already} photos were`} already in your closet or archive.</p>}
+      {!running && already > 0 && <p>{already === 1 ? '1 photo was' : `${already} photos were`} {uploads[0].to && 'look' in uploads[0].to ? 'already here' : 'already in your closet or archive'}.</p>}
       {failed.length > 0 && !running && (
         <>
           <ul>{failed.map((u) => <li key={u.key}>{u.file.name}: {u.error}</li>)}</ul>
@@ -172,7 +174,7 @@ function App() {
     }
   };
   const [, kind, id, part] = hash.match(/^#\/(item|outfit|trip)\/([\w-]+)(?:\/(\w+))?$/) ?? [];
-  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/trips', '#/archive': '#/', '#/settings': '#/', '#/chat': '#/chat' } as Record<string, string>;
+  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/trips', '#/archive': '#/', '#/settings': '#/', '#/style': '#/', '#/chat': '#/chat' } as Record<string, string>;
   const item = kind === 'item' ? closet?.items.find((i) => i.id === id) : undefined;
   const page = kind === 'outfit' ? '#/outfits' : kind === 'trip' ? '#/trips' : pages[hash] ?? '#/';
   const waiting = closet?.items.filter((i) => !i.type && !i.archived).length ?? 0;
@@ -199,13 +201,19 @@ function App() {
       if (part === 'outfits' && !offline) return <TripOutfits key={hash} {...p} trip={trip} />;
       return <TripPage key={id} {...p} trip={trip} />;
     }
-    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/settings': SettingsPage, '#/chat': ChatPage }[hash] ?? ClosetPage;
+    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/settings': SettingsPage, '#/style': StylePage, '#/chat': ChatPage }[hash] ?? ClosetPage;
     return <Page {...p} />;
   };
   return (
     <main>
       <input ref={input} type="file" accept="image/*" aria-label="Photos" multiple hidden onChange={(e) => {
-        const list = [...(e.target.files ?? [])].map((file): Upload => ({ key: crypto.randomUUID(), file, to: target.current, status: 'waiting' }));
+        let files = [...(e.target.files ?? [])];
+        const room = target.current && 'look' in target.current ? MOST_LOOKS - (closet?.looks.length ?? 0) : Infinity;
+        if (files.length > room) {
+          setToast({ text: `Only ${plural(room, 'more photo')} can be added, so ${files.length - room} ${files.length - room === 1 ? 'was' : 'were'} left out` });
+          files = files.slice(0, room);
+        }
+        const list = files.map((file): Upload => ({ key: crypto.randomUUID(), file, to: target.current, status: 'waiting' }));
         e.target.value = '';
         if (!list.length) return;
         setUploads(list);
@@ -244,7 +252,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   // Look for a new version each time the app is opened, and switch to it unless photos are uploading or details are being edited.
   const hadVersion = !!navigator.serviceWorker.controller;
   let updated = false;
-  const refresh = () => { if (updated && !uploading && !currentJob() && !chatOpen() && !document.querySelector('dialog[open]')) location.reload(); };
+  const refresh = () => { if (updated && !uploading && !currentJob() && !chatOpen() && !document.querySelector('dialog[open], .actions')) location.reload(); };
   navigator.serviceWorker.addEventListener('controllerchange', () => { updated = hadVersion; refresh(); });
   navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).then((reg) => {
     document.addEventListener('visibilitychange', () => {

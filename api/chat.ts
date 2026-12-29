@@ -1,6 +1,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatAnswer, ChatCard, ChatMessage } from '../shared/chat';
 import { PER_SHEET } from '../shared/chat';
+import { ABOUT, ABOUT_NAMES, LOOKS_PER_SHEET, MOST_NOTE } from '../shared/style';
+import type { Style } from '../shared/style';
 import type { Outfit, Trip } from '../shared/plans';
 import { claude } from './claude';
 import type { Usage } from './claude';
@@ -20,7 +22,17 @@ What you are given
 - A detail followed by a question mark is a guess that has not been confirmed. A missing detail is unknown, not absent.
 - Outfits and trips they have already saved, and today's date.
 - The weather where they live, in Fahrenheit, if they have picked their city in the app's Settings.
-You are not told how often anything is worn or what they look like. Never state or imply that you know these. Use whatever they tell you in the chat. If an answer truly depends on something you do not know, give your best answer first and then ask one short question.
+- What they wrote about themselves and their taste in My style, if anything.
+- Photos of outfits they like, with a number above each such as "Look 3", if they added any.
+You are not told how often anything is worn. You know about their body only what My style says. Never state or imply that you know more. Use whatever they tell you in the chat. If an answer truly depends on something you do not know, give your best answer first and then ask one short question.
+
+Their style
+- What they wrote in My style comes before your own taste. If two things there disagree, go by the later one. What they say in the chat wins over both.
+- Use their height, build, and sizes to judge proportion, length, and whether a piece is likely to fit. Do not bring up their weight or body unless they ask. Talk about what the clothes do.
+- The photos of outfits they like are for direction, not clothes they own. Notice what those outfits share: colors, cuts, layers, proportions, how dressed up they are. Build the same feeling from their own closet. Follow a photo's note first, because it says what they like about it.
+- Never put a look's number in a card or in extras, and never mention the number. Describe the outfit in a few words instead. Do not describe or identify the people in the photos.
+- When they want to dress like those photos, say honestly how close their closet gets, and which one or two pieces would get it closer.
+- remember is for something lasting that they just told you about their taste, body, or life, such as "I never wear yellow". Write it as one short sentence in their voice. The app offers it with a button that adds it to My style. Use null when it only matters today or for one trip, when they were only asking, or when My style already says it. It adds a line and cannot change one, so if it goes against something written there, say that they can edit it in My style.
 
 Building outfits
 - Look at the actual photos and judge the pieces together: colors that work side by side, balanced proportions, a similar level of formality, textures that suit each other, and usually no more than one loud piece.
@@ -53,10 +65,10 @@ How to answer
 - reply is short plain text in everyday words, usually one to four sentences. No Markdown, no lists of clothes, and never piece numbers, because the app shows the pieces as photos.
 - cards are shown as photos under the reply. Use kind "outfit" for something to wear together, and "items" to point at pieces, such as a group that overlaps or what a new purchase would go with. Use no cards when none help.
 - A card's name is 2 to 4 words. Its note is one sentence on why it works or why it is shown.
-- You can only suggest. The owner saves outfits and trips with a button, and archives or deletes clothes themselves. Never say that you saved or changed something.`;
+- You can only suggest. The owner saves outfits and trips with a button, and archives or deletes clothes themselves. Never say that you saved, changed, or will remember something.`;
 
 const SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['reply', 'cards', 'trip'],
+  type: 'object', additionalProperties: false, required: ['reply', 'cards', 'trip', 'remember'],
   properties: {
     reply: { type: 'string' },
     cards: {
@@ -75,11 +87,13 @@ const SCHEMA = {
         },
       }],
     },
+    remember: { type: ['string', 'null'] },
   },
 };
 type Said = {
   reply: string; cards: { kind: ChatCard['kind']; name: string; items: number[]; note: string }[];
   trip: { saved: number | null; destination: string; start: string | null; end: string | null; extras: number[] } | null;
+  remember: string | null;
 };
 const WEATHER: Anthropic.Tool = {
   name: 'weather', strict: true,
@@ -95,9 +109,10 @@ const WEATHER: Anthropic.Tool = {
 };
 
 // itemIds gives each piece its number. known holds what to say about each piece that is still in the closet.
-export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; outfits: Outfit[]; trips: Trip[] };
+// looks are the outfits they like, in the order they are on lookSheets. One that was deleted since is null.
+export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; outfits: Outfit[]; trips: Trip[]; style: Style; looks: ({ note: string | null } | null)[]; lookSheets: string[] };
 
-export async function chat({ itemIds, sheets, messages, paid, today, weather, known, outfits, trips }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
+export async function chat({ itemIds, sheets, messages, paid, today, weather, known, outfits, trips, style, looks, lookSheets }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
   const numbers = (ids: string[]) => ids.filter((id) => known.has(id) && itemIds.includes(id)).map((id) => itemIds.indexOf(id) + 1);
   const closet: Anthropic.ContentBlockParam[] = [
     { type: 'text', text: `My closet:\n${itemIds.map((id, i) => `${i + 1}. ${known.get(id) ?? 'No longer in the closet'}`).join('\n') || 'Empty'}` },
@@ -105,18 +120,26 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
       { type: 'text', text: `Pieces ${i * PER_SHEET + 1} to ${Math.min((i + 1) * PER_SHEET, itemIds.length)}:` },
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
     ]),
+    ...lookSheets.flatMap((data, i): Anthropic.ContentBlockParam[] => [
+      { type: 'text', text: `Outfits I like. These are not my clothes.\n${looks.slice(i * LOOKS_PER_SHEET, (i + 1) * LOOKS_PER_SHEET).map((l, n) => `Look ${i * LOOKS_PER_SHEET + n + 1}: ${l ? l.note ?? 'no note' : 'removed, ignore it'}`).join('\n')}` },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
+    ]),
   ];
   // The closet is the same in every message of a chat, so it is paid for in full once and then reused at a fraction of the price.
   closet[closet.length - 1] = { ...closet[closet.length - 1], cache_control: { type: 'ephemeral' } } as Anthropic.ContentBlockParam;
   const saved = outfits.map((o) => ({ name: o.name, pieces: numbers(o.itemIds) })).filter((o) => o.pieces.length);
   const day = new Date(today).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
-  const now = `Today is ${day}, ${today}.\n${weather}\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}\nMy saved trips:\n${trips.map((t, i) => `${i + 1}. ${t.destination}, ${t.startDate ?? 'no date'} to ${t.endDate ?? 'no date'}, outfits: ${t.outfitIds.map((id) => outfits.find((o) => o.id === id)?.name ?? 'No name').join(', ') || 'none'}`).join('\n') || 'None'}`;
+  // My style can change during a chat, so it is not part of what is reused.
+  const about = ABOUT.filter((f) => style[f]).map((f) => `${ABOUT_NAMES[f]}: ${style[f]}`);
+  const mine = `My style:\n${[...about, ...(style.preferences ? [`Preferences:\n${style.preferences}`] : [])].join('\n') || 'Nothing written yet'}`;
+  const now = `Today is ${day}, ${today}.\n${weather}\n${mine}\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}\nMy saved trips:\n${trips.map((t, i) => `${i + 1}. ${t.destination}, ${t.startDate ?? 'no date'} to ${t.endDate ?? 'no date'}, outfits: ${t.outfitIds.map((id) => outfits.find((o) => o.id === id)?.name ?? 'No name').join(', ') || 'none'}`).join('\n') || 'None'}`;
   // A long chat drops its oldest messages. What is left always starts with a question.
   const recent = messages.slice(-REMEMBERED);
   const turns = recent.map((m, i): Anthropic.MessageParam => (m.role === 'assistant'
     ? { role: 'assistant', content: JSON.stringify({
       reply: m.text, cards: m.cards.map((c) => ({ kind: c.kind, name: c.name, items: numbers(c.itemIds), note: c.note })),
       trip: m.trip && { saved: trips.findIndex((t) => t.id === m.trip!.tripId) + 1 || null, destination: m.trip.destination, start: m.trip.startDate, end: m.trip.endDate, extras: numbers(m.trip.itemIds) },
+      remember: m.remember,
     } satisfies Said) }
     : { role: 'user', content: [...(i === 0 ? closet : []), ...(i === recent.length - 1 ? [{ type: 'text' as const, text: now }] : []), { type: 'text', text: m.text }] }));
 
@@ -172,6 +195,8 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
     const extras = t ? pieces(t.extras).filter((id) => !cards.some((c) => c.kind === 'outfit' && c.itemIds.includes(id))) : [];
     const trip = t && destination && (extras.length || cards.some((c) => c.kind === 'outfit'))
       ? { tripId: old?.id ?? null, destination, startDate: old ? old.startDate : right ? t.start || null : null, endDate: old ? old.endDate : right ? t.end || null : null, itemIds: extras } : null;
-    return text || cards.length ? { answer: { text, cards, trip }, refused: false } : none;
+    const line = said.remember?.replace(/\s+/g, ' ').trim() ?? '';
+    const remember = line && line.length <= MOST_NOTE && !style.preferences?.toLowerCase().includes(line.toLowerCase()) ? line : null;
+    return text || cards.length ? { answer: { text, cards, trip, remember }, refused: false } : none;
   } catch { return none; }
 }

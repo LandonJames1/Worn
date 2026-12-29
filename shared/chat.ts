@@ -3,7 +3,8 @@ export type ChatCard = { kind: 'outfit' | 'items'; name: string; note: string; i
 // A planned trip. Its outfits are the outfit cards of the same answer. itemIds are extra pieces to bring.
 // tripId is set when this adds to a trip that is already saved.
 export type ChatTrip = { tripId: string | null; destination: string; startDate: string | null; endDate: string | null; itemIds: string[] };
-export type ChatAnswer = { text: string; cards: ChatCard[]; trip: ChatTrip | null };
+// remember is something lasting they said about their taste. It is only added to My style if they tap the button.
+export type ChatAnswer = { text: string; cards: ChatCard[]; trip: ChatTrip | null; remember: string | null };
 export type ChatMessage = { role: 'user'; text: string } | ({ role: 'assistant' } & ChatAnswer);
 
 // The phone draws the closet as numbered sheets, so Claude can see every piece for the price of a few photos.

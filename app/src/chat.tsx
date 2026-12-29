@@ -1,24 +1,29 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MOST_CHARS, MOST_SHEETS, PER_SHEET, SHEET } from '../../shared/chat';
 import type { ChatAnswer, ChatCard, ChatMessage, ChatTrip } from '../../shared/chat';
+import { LOOKS_PER_SHEET, LOOK_SHEET } from '../../shared/style';
+import type { Style } from '../../shared/style';
 import { api, loadThumb, savedPlace } from './api';
-import type { Closet, Item } from './api';
+import type { Closet, Shown } from './api';
 import type { Shared } from './closet';
 import { fit } from './cutout';
 import { asWorn, find } from './outfits';
 import { dates } from './trips';
 import { Icon, Tile, mainPhoto, message } from './ui';
 
-const CELL = { width: 224, height: 280, label: 28 };
+type Cell = { across: number; width: number; height: number; label: (i: number) => string };
+const LABEL = 28;
+const PIECE = { across: SHEET.across, width: 224, height: 280 };
+const LOOK = { across: LOOK_SHEET.across, width: 373, height: 560 };
 
-// Draws clothes in a numbered grid on plain gray, each one whole. Only Claude sees this. The saved photos are not touched.
-async function drawSheet(items: (Item | undefined)[], from: number) {
+// Draws photos in a labeled grid on plain gray, each one whole. Only Claude sees this. The saved photos are not touched.
+async function drawSheet(photos: (Shown | undefined)[], { across, width, height, label }: Cell) {
   const canvas = document.createElement('canvas');
-  canvas.width = CELL.width * SHEET.across;
-  canvas.height = CELL.height * Math.ceil(items.length / SHEET.across);
+  canvas.width = width * across;
+  canvas.height = height * Math.ceil(photos.length / across);
   const cell = document.createElement('canvas');
-  cell.width = CELL.width - 12;
-  cell.height = CELL.height - CELL.label - 8;
+  cell.width = width - 12;
+  cell.height = height - LABEL - 8;
   const urls: string[] = [];
   const open = async (blob: Blob) => {
     const img = new Image();
@@ -32,18 +37,18 @@ async function drawSheet(items: (Item | undefined)[], from: number) {
     ctx.fillStyle = '#c4c4c4';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     // A photo that cannot be loaded leaves its place empty. Claude still has its details.
-    const photos = await Promise.all(items.map(async (item) => {
-      if (!item) return null;
+    const loaded = await Promise.all(photos.map(async (photo) => {
+      if (!photo) return null;
       try {
-        const { color, mask } = await loadThumb(mainPhoto(item));
+        const { color, mask } = await loadThumb(photo);
         return { color: await open(color), mask: mask && await open(mask) };
       } catch { return null; }
     }));
-    photos.forEach((photo, i) => {
-      const [x, y] = [(i % SHEET.across) * CELL.width, Math.floor(i / SHEET.across) * CELL.height];
+    loaded.forEach((photo, i) => {
+      const [x, y] = [(i % across) * width, Math.floor(i / across) * height];
       ctx.fillStyle = '#000';
       ctx.font = 'bold 22px sans-serif';
-      ctx.fillText(String(from + i + 1), x + 8, y + 23);
+      ctx.fillText(label(i), x + 8, y + 23);
       if (!photo) return;
       const { naturalWidth: w, naturalHeight: h } = photo.color;
       const scale = Math.min(cell.width / w, cell.height / h);
@@ -56,7 +61,7 @@ async function drawSheet(items: (Item | undefined)[], from: number) {
         one.globalCompositeOperation = 'source-in';
       }
       one.drawImage(photo.color, dx, dy, size.width, size.height);
-      ctx.drawImage(cell, x + 6, y + CELL.label + 4);
+      ctx.drawImage(cell, x + 6, y + LABEL + 4);
     });
     return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
   } finally {
@@ -67,7 +72,7 @@ async function drawSheet(items: (Item | undefined)[], from: number) {
 
 type Card = ChatCard & { savedId?: string };
 // ids are chosen once per answer, so saving a trip again after a failure never makes a second copy.
-type Message = { role: 'user'; text: string } | { role: 'assistant'; text: string; cards: Card[]; trip: (ChatTrip & { newId: string; savedId?: string }) | null; ids: string[] };
+type Message = { role: 'user'; text: string } | { role: 'assistant'; text: string; cards: Card[]; trip: (ChatTrip & { newId: string; savedId?: string }) | null; ids: string[]; remember: string | null; remembered?: boolean };
 type State = { messages: Message[]; draft: string; busy: boolean; error: string };
 const EMPTY: State = { messages: [], draft: '', busy: false, error: '' };
 
@@ -91,25 +96,33 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
     try {
       const items = closet!.items.filter((i) => !i.archived);
       order.current = [...order.current, ...items.map((i) => i.id).filter((id) => !order.current.includes(id))].slice(0, MOST_SHEETS * PER_SHEET);
+      const looks = closet!.looks;
       const sheets: string[] = [];
+      const lookSheets: string[] = [];
+      const drawOnce = async (key: string, on: (Shown | undefined)[], cell: Cell) => {
+        const sheet = drawn.current.get(key) ?? await drawSheet(on, cell);
+        drawn.current.set(key, sheet);
+        return sheet;
+      };
       // One at a time, because iPhones allow little memory for drawing.
       for (let from = 0; from < order.current.length; from += PER_SHEET) {
         const on = order.current.slice(from, from + PER_SHEET).map((id) => items.find((i) => i.id === id));
-        const key = `${from} ${on.map((i) => i?.mainPhotoId ?? '').join()}`;
-        const sheet = drawn.current.get(key) ?? await drawSheet(on, from);
-        drawn.current.set(key, sheet);
-        sheets.push(sheet);
+        sheets.push(await drawOnce(`${from} ${on.map((i) => i?.mainPhotoId ?? '').join()}`, on.map((i) => i && mainPhoto(i)), { ...PIECE, label: (i) => String(from + i + 1) }));
+      }
+      for (let from = 0; from < looks.length; from += LOOKS_PER_SHEET) {
+        const on = looks.slice(from, from + LOOKS_PER_SHEET);
+        lookSheets.push(await drawOnce(`look ${from} ${on.map((l) => l.id).join()}`, on, { ...LOOK, label: (i) => `Look ${from + i + 1}` }));
       }
       const today = new Date();
       const answer = await api<Partial<ChatAnswer> & { spent?: number; error?: string }>('/chat', {
-        itemIds: order.current, sheets, messages: messages satisfies ChatMessage[], place: savedPlace(),
+        itemIds: order.current, sheets, messages: messages satisfies ChatMessage[], place: savedPlace(), lookIds: looks.map((l) => l.id), lookSheets,
         today: [today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-'),
       });
       if (mine !== run.current) return;
       if (answer.spent !== undefined) update((c) => (c.ai ? { ...c, ai: { ...c.ai, spent: answer.spent! } } : c));
       if (answer.error || !answer.cards) throw new Error(answer.error ?? 'Claude did not finish its answer. Try again.');
-      const { text = '', cards, trip = null } = answer;
-      change({ messages: [...messages, { role: 'assistant', text, cards, trip: trip && { ...trip, newId: crypto.randomUUID() }, ids: cards.map(() => crypto.randomUUID()) }], busy: false });
+      const { text = '', cards, trip = null, remember = null } = answer;
+      change({ messages: [...messages, { role: 'assistant', text, cards, trip: trip && { ...trip, newId: crypto.randomUUID() }, ids: cards.map(() => crypto.randomUUID()), remember }], busy: false });
     } catch (e) {
       if (mine === run.current) change({ busy: false, error: message(e) });
     }
@@ -130,6 +143,7 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
       i === at && m.role === 'assistant' ? { ...m, cards: m.cards.map((c, n) => (n === card ? { ...c, savedId } : c)) } : m)) })),
     savedTrip: (at: number, savedId: string) => setState((s) => ({ ...s, messages: s.messages.map((m, i) => (
       i === at && m.role === 'assistant' && m.trip ? { ...m, trip: { ...m.trip, savedId } } : m)) })),
+    remembered: (at: number) => setState((s) => ({ ...s, messages: s.messages.map((m, i) => (i === at && m.role === 'assistant' ? { ...m, remembered: true } : m)) })),
     clear: () => {
       const was = state;
       const numbers = order.current;
@@ -179,7 +193,18 @@ function TripEnd({ trip, closet, offline, save }: { trip: NonNullable<Extract<Me
   );
 }
 
-export function ChatPage({ closet, chat, reload, say, offline }: Shared) {
+function Remember({ line, done, offline, save }: { line: string; done?: boolean; offline: boolean; save: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="offer" role="group" aria-label="Add to My style">
+      <p><b>{line}</b></p>
+      {done ? <a className="button" href="#/style">My style</a>
+        : <button disabled={busy || offline} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? 'Saving…' : 'Add to My style'}</button>}
+    </div>
+  );
+}
+
+export function ChatPage({ closet, update, chat, reload, say, offline }: Shared) {
   const { messages, draft, busy, error } = chat;
   const form = useRef<HTMLFormElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -235,6 +260,14 @@ export function ChatPage({ closet, chat, reload, say, offline }: Shared) {
       say({ text: old ? 'Added to trip' : 'Trip saved' });
     } catch (e) { say({ text: message(e) }); }
   };
+  const remember = async (at: number, line: string) => {
+    try {
+      const { style } = await api<{ style: Style }>('/style/remember', { text: line });
+      update((c) => ({ ...c, style }));
+      chat.remembered(at);
+      say({ text: 'Added to My style' });
+    } catch (e) { say({ text: message(e) }); }
+  };
   const ready = !!closet.ai?.ready;
   return (
     <>
@@ -254,6 +287,7 @@ export function ChatPage({ closet, chat, reload, say, offline }: Shared) {
               {m.trip && <h2 className="trip">{m.trip.destination}{(m.trip.startDate || m.trip.endDate) && <span>{dates(m.trip)}</span>}</h2>}
               {m.cards.map((card, n) => <CardView key={n} card={card} closet={closet} offline={offline} save={m.trip ? undefined : () => save(at, n, card)} />)}
               {m.trip && <TripEnd trip={m.trip} closet={closet} offline={offline} save={() => saveTrip(at, m)} />}
+              {m.remember && <Remember line={m.remember} done={m.remembered} offline={offline} save={() => remember(at, m.remember!)} />}
             </div>
           )))}
         {busy && <p className="said hint" role="status">Claude is thinking…</p>}

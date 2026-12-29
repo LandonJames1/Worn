@@ -1,0 +1,15 @@
+// What the owner says about themselves in My style. Everything is optional.
+export const ABOUT = ['height', 'weight', 'build', 'tops', 'bottoms', 'shoes'] as const;
+export const ABOUT_NAMES: Record<(typeof ABOUT)[number], string> = {
+  height: 'Height', weight: 'Weight', build: 'Build', tops: 'Top size', bottoms: 'Pants size', shoes: 'Shoe size',
+};
+export const STYLE = [...ABOUT, 'preferences'] as const;
+export type Style = Record<(typeof STYLE)[number], string | null>;
+export const NO_STYLE: Style = { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, preferences: null };
+
+export const MOST_PREFERENCES = 4000;
+export const MOST_NOTE = 300;
+// Photos of outfits the owner likes. A limit keeps the cost of a chat down.
+export const MOST_LOOKS = 20;
+export const LOOK_SHEET = { across: 3, down: 2 };
+export const LOOKS_PER_SHEET = LOOK_SHEET.across * LOOK_SHEET.down;

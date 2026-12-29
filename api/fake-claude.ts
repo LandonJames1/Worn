@@ -34,13 +34,14 @@ async function fakeChat(body: { model: string; messages: { role: string; content
   const turns = body.messages.map((m) => m.role[0]).join('');
   const pieces = first[0].text!.split('\n').slice(1);
   const answer = {
-    reply: asked === 'echo' ? JSON.stringify({ turns, pieces, sheets: first.filter((b) => b.type === 'image').length, cached: first.findIndex((b) => b.cache_control), now: last.at(-2)!.text, before: body.messages.at(-2)?.content }) : looked || `You said: ${said}`,
+    reply: asked === 'echo' ? JSON.stringify({ turns, pieces, sheets: first.filter((b) => b.type === 'image').length, looks: first.filter((b) => b.text?.startsWith('Outfits I like')).map((b) => b.text), cached: first.findIndex((b) => b.cache_control), now: last.at(-2)!.text, before: body.messages.at(-2)?.content }) : looked || `You said: ${said}`,
     cards: [
       { kind: 'outfit', name: 'Easy Weekend', items: [2, 1, 1, 999, 0], note: 'The colors sit well together.' },
       { kind: 'items', name: 'Nearly The Same', items: [1], note: 'These do the same job.' },
       { kind: 'items', name: 'Not Real', items: [999], note: 'Made up.' },
     ].filter((c) => !looked || c.kind === 'outfit'),
     trip: looked ? { saved: saved ? Number(saved) : null, destination: city, start, end, extras: [3, 1, 999] } : null,
+    remember: asked === 'remember' ? ' I never  wear yellow ' : null,
   };
   return json(200, {
     id: 'msg_fake', type: 'message', role: 'assistant', model: body.model,

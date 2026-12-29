@@ -84,6 +84,7 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
     <>
       <h1><span>Settings</span></h1>
       <div className="pad item">
+        <a className="line" href="#/style"><span>My style</span><span><Icon name="right" /></span></a>
         <a className="line" href="#/archive"><span>Archive</span><span>{archived}<Icon name="right" /></span></a>
         <h2>Backup</h2>
         <p className="hint">{last ? `Last saved ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}.` : 'Never saved'}</p>
@@ -94,7 +95,8 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
             {job.file && <p><b>Backup ready: {plural(job.items!, 'item')}, {plural(job.photos!, 'photo')}, {mb(job.file.size)}</b></p>}
             {job.result && (
               <>
-                <p><b>Restored {plural(job.result.restored, 'item')}.</b>{job.result.outfits + job.result.trips > 0 && <span>{plural(job.result.outfits, 'outfit')} and {plural(job.result.trips, 'trip')} too</span>}{job.result.here > 0 && <span>{plural(job.result.here, 'item')} already here</span>}</p>
+                <p><b>Restored {plural(job.result.restored, 'item')}.</b>{job.result.outfits + job.result.trips > 0 && <span>{plural(job.result.outfits, 'outfit')} and {plural(job.result.trips, 'trip')} too</span>}{job.result.looks > 0 && <span>{plural(job.result.looks, 'photo')} in My style</span>}{job.result.here > 0 && <span>{plural(job.result.here, 'item')} already here</span>}</p>
+                {job.result.missed && <p role="alert">My style could not be fully restored: {job.result.missed}.</p>}
                 {job.result.failed.length > 0 && <p role="alert">{plural(job.result.failed.length, 'item')} could not be restored: {job.result.failed[0]}. Choose the same file again to retry.</p>}
               </>
             )}

@@ -15,7 +15,9 @@ import type { ChatMessage } from '../shared/chat';
 import { findPlaces, forecast } from './weather';
 import type { Place } from '../shared/weather';
 import type { Outfit, Plans, Trip } from '../shared/plans';
-import type { Backup, BackupItem, BackupPhoto } from '../shared/backup';
+import type { Backup, BackupItem, BackupLook, BackupPhoto } from '../shared/backup';
+import { LOOKS_PER_SHEET, MOST_LOOKS, MOST_NOTE, MOST_PREFERENCES, NO_STYLE, STYLE } from '../shared/style';
+import type { Style } from '../shared/style';
 
 const BUCKET = 'photos';
 const UPLOAD_LINK_SECONDS = 10 * 60;
@@ -214,6 +216,17 @@ async function plans(): Promise<Plans> {
   };
 }
 
+// My style: what the owner says about themselves, and photos of outfits they like, oldest first.
+async function myStyle(db: Db = pool): Promise<Style> {
+  return (await db.query(`select ${STYLE.join(', ')} from style`)).rows[0] ?? NO_STYLE;
+}
+type LookRow = BackupLook & { thumb: string; mask: string | null };
+async function myLooks(): Promise<LookRow[]> {
+  return (await pool.query(
+    `select p.id, l.note, p.width, p.height, p.mask_key is not null as cutout, to_json(l.created_at) #>> '{}' as "createdAt", p.thumb_key as thumb, p.thumb_mask_key as mask
+       from looks l join photos p on p.id = l.photo_id order by l.created_at, p.id`)).rows;
+}
+
 async function spentThisMonth(): Promise<number> {
   const { rows: [r] } = await pool.query(`select coalesce(sum(dollars), 0) as spent from ai_usage where at >= date_trunc('month', now())`);
   return r.spent;
@@ -275,7 +288,10 @@ app.get('/items', async (c) => {
     chains.sort((a, b) => place(a) - place(b));
     item.photos = await Promise.all(chains.map(async ([p, ...earlier]) => ({ ...(await view(p)), earlier: await Promise.all(earlier.map(view)) })));
   }
-  return c.json({ items: rows, ...(await plans()), storage: { used: u.used, limit: STORAGE_LIMIT_BYTES },
+  const looks = await Promise.all((await myLooks()).map(async (p) => ({
+    id: p.id, note: p.note, width: p.width, height: p.height, thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
+  })));
+  return c.json({ items: rows, ...(await plans()), style: await myStyle(), looks, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES },
     ai: { ready: claudeReady, spent: await spentThisMonth(), limit: MONTHLY_LIMIT_DOLLARS } });
 });
 
@@ -341,14 +357,34 @@ app.post('/uploads', async (c) => {
   return c.json(await startUpload(id, width, height, cutout === true));
 });
 
+// Adds a photo to the outfits the owner likes, not to the closet. A backup also sends its note and date.
+async function addLook(id: string, sizes: number[], look: unknown): Promise<string | null> {
+  const { note, createdAt } = (typeof look === 'object' ? look : {}) as { note?: unknown; createdAt?: unknown };
+  const date = typeof createdAt === 'string' && !Number.isNaN(Date.parse(createdAt)) ? createdAt : null;
+  return transaction(async (db) => {
+    // Several photos arrive at once. They are counted one at a time, so the limit holds.
+    await db.query('lock table looks in share row exclusive mode');
+    const { rows: [row] } = await db.query('select uploaded_at from photos where id = $1 for update', [id]);
+    if (row?.uploaded_at) return null;
+    if ((await db.query('select count(*)::int as n from looks')).rows[0].n >= MOST_LOOKS) return `My style holds up to ${MOST_LOOKS} photos`;
+    await db.query('update photos set full_bytes = $2, thumb_bytes = $3, mask_bytes = $4, thumb_mask_bytes = $5, uploaded_at = now() where id = $1', [id, ...sizes]);
+    await db.query('insert into looks (photo_id, note, created_at) values ($1, $2, coalesce($3::timestamptz, clock_timestamp()))', [id, text(note).slice(0, MOST_NOTE) || null, date]);
+    return null;
+  });
+}
+
 // A new photo becomes its own item, unless it is sent with an item to join or a photo to replace.
 app.post('/uploads/:id/complete', async (c) => {
   const id = c.req.param('id');
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
-  const { itemId: joins, kind, replaces } = await readBody(c);
+  const { itemId: joins, kind, replaces, look } = await readBody(c);
   if ((joins !== undefined && !isUuid(joins)) || (replaces !== undefined && !isUuid(replaces))) return fail(c, 400, 'Bad item');
   const files = await arrived(id);
   if ('error' in files) return fail(c, files.status, files.error);
+  if (look) {
+    const problem = await addLook(id, files.sizes, look);
+    return problem ? fail(c, 409, problem) : c.json({ ok: true });
+  }
   const ok = await transaction(async (db) => {
     const { rows: [row] } = await db.query('select uploaded_at from photos where id = $1 for update', [id]);
     if (!row) return false;
@@ -659,7 +695,8 @@ app.get('/export', async (c) => {
        from items i join photos p on p.item_id = i.id and p.uploaded_at is not null
       where i.merged_into is null
       group by i.id order by i.created_at, i.id`);
-  return c.json({ app: 'Worn', version: 3, savedAt: new Date().toISOString(), items: rows, ...(await plans()) } satisfies Backup);
+  const looks = (await myLooks()).map(({ thumb: _t, mask: _m, ...look }) => look);
+  return c.json({ app: 'Worn', version: 4, savedAt: new Date().toISOString(), items: rows, ...(await plans()), style: await myStyle(), looks } satisfies Backup);
 });
 
 // Reads one item from a backup, or gives null if anything about it is not as expected.
@@ -748,10 +785,62 @@ function readChat(v: unknown): ChatMessage[] | null {
     const t = m.trip as Record<string, unknown> | null | undefined;
     const day = (d: unknown) => (typeof d === 'string' && isDay(d) ? d : null);
     const trip = t ? { tripId: isUuid(t.tripId) ? t.tripId : null, destination: text(t.destination).slice(0, 80), startDate: day(t.startDate), endDate: day(t.endDate), itemIds: idList(t.itemIds, 1000) ?? [] } : null;
-    return { role: 'assistant', text: said, cards, trip };
+    return { role: 'assistant', text: said, cards, trip, remember: text(m.remember).slice(0, MOST_NOTE) || null };
   });
   return read.every((m) => m !== null) ? read : null;
 }
+
+// My style. Only what is sent is changed, and an empty value clears it.
+function readStyle(v: Record<string, unknown>): Partial<Style> | null {
+  const read: Partial<Style> = {};
+  for (const f of STYLE) {
+    if (!(f in v)) continue;
+    if (v[f] !== null && typeof v[f] !== 'string') return null;
+    const value = text(v[f]);
+    if (value.length > (f === 'preferences' ? MOST_PREFERENCES : TEXT_LIMIT)) return null;
+    read[f] = value || null;
+  }
+  return read;
+}
+// Field names come from the fixed list in shared/style.ts. Restoring only fills blanks.
+async function saveStyle(db: Db, style: Partial<Style>, onlyBlank = false) {
+  const fields = STYLE.filter((f) => f in style);
+  await db.query('insert into style default values on conflict do nothing');
+  if (fields.length) await db.query(`update style set ${fields.map((f, i) => `${f} = ${onlyBlank ? `coalesce(${f}, $${i + 1})` : `$${i + 1}`}`).join(', ')}, updated_at = now()`, fields.map((f) => style[f]));
+}
+app.post('/style', async (c) => {
+  const style = readStyle(await readBody(c));
+  if (!style) return fail(c, 400, 'That is too long to save');
+  await transaction((db) => saveStyle(db, style));
+  return c.json({ style: await myStyle() });
+});
+app.post('/restore/style', async (c) => {
+  const style = readStyle(await readBody(c));
+  if (!style) return fail(c, 400, 'My style in the backup is damaged');
+  await transaction((db) => saveStyle(db, style, true));
+  return c.json({ ok: true });
+});
+// Adds one line to the preferences. What is already there stays as it is.
+app.post('/style/remember', async (c) => {
+  const line = text((await readBody(c)).text).replace(/\s+/g, ' ');
+  if (!line || line.length > MOST_NOTE) return fail(c, 400, 'Nothing to save');
+  const fits = await transaction(async (db) => {
+    await saveStyle(db, {});
+    const was = (await db.query('select preferences from style for update')).rows[0].preferences as string | null;
+    if (was?.split('\n').includes(line)) return true;
+    const next = [was, line].filter(Boolean).join('\n');
+    if (next.length > MOST_PREFERENCES) return false;
+    await saveStyle(db, { preferences: next });
+    return true;
+  });
+  return fits ? c.json({ style: await myStyle() }) : fail(c, 409, 'Your preferences are full. Shorten them in My style first.');
+});
+app.post('/looks/note', async (c) => {
+  const { id, note } = await readBody(c);
+  if (!isUuid(id) || text(note).length > MOST_NOTE) return fail(c, 400, 'That note could not be saved');
+  const { rowCount } = await pool.query('update looks set note = $2 where photo_id = $1', [id, text(note) || null]);
+  return rowCount ? c.json({ ok: true }) : fail(c, 404, 'Photo not found');
+});
 
 function readPlace(v: unknown): Place | null {
   const p = v as Place | null;
@@ -786,14 +875,18 @@ app.post('/chat', async (c) => {
   const itemIds = idList(body.itemIds, MOST_SHEETS * PER_SHEET);
   const messages = readChat(body.messages);
   const sheets = body.sheets as string[];
+  // An app from before My style does not send these.
+  const lookIds = idList(body.lookIds ?? [], MOST_LOOKS);
+  const lookSheets = (body.lookSheets ?? []) as string[];
+  const isJpeg = (s: unknown) => typeof s === 'string' && s.length <= MAX_ASK_CHARS && /^\/9j\/[\w+/]*=*$/.test(s);
   const place = readPlace(body.place);
   if (!itemIds || !messages || (body.place && !place) || !body.today || !isDay(body.today) || !Array.isArray(sheets) || sheets.length !== Math.ceil(itemIds.length / PER_SHEET)
-    || !sheets.every((s) => typeof s === 'string' && s.length <= MAX_ASK_CHARS && /^\/9j\/[\w+/]*=*$/.test(s))) return fail(c, 400, 'That message could not be sent');
+    || !sheets.every(isJpeg) || !lookIds || !Array.isArray(lookSheets) || lookSheets.length !== Math.ceil(lookIds.length / LOOKS_PER_SHEET) || !lookSheets.every(isJpeg)) return fail(c, 400, 'That message could not be sent');
   if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
   if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Chat is paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
-  const [{ rows }, guesses, { outfits, trips }, weather] = await Promise.all([
+  const [{ rows }, guesses, { outfits, trips }, weather, style, looks] = await Promise.all([
     pool.query(`select id, ${FIELDS.join(', ')} from items where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [itemIds]),
-    suggestions(), plans(), weatherAt(place),
+    suggestions(), plans(), weatherAt(place), myStyle(), myLooks(),
   ]);
   // What the owner entered, then what Claude guessed for the blanks, marked as a guess.
   const known = new Map<string, string>(rows.map((i) => [i.id, FIELDS.flatMap((f) => {
@@ -805,7 +898,8 @@ app.post('/chat', async (c) => {
     try {
       const paid = (u: Usage) => pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
         ['chat', u.model, u.input, u.output, u.dollars]);
-      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, outfits, trips });
+      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, outfits, trips, style, lookSheets,
+        looks: lookIds.map((id) => looks.find((l) => l.id === id) ?? null) });
       const spent = await spentThisMonth();
       return answer ? { ...answer, spent } : { error: refused ? 'Claude would not answer that. Try asking another way.' : 'Claude did not finish its answer. Try again.', spent };
     } catch (e) {

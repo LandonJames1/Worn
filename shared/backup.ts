@@ -1,5 +1,6 @@
 import type { Details } from './lists';
 import type { Plans } from './plans';
+import type { Style } from './style';
 
 // What a backup file says about the closet. Photo files sit next to it, named after each photo's id.
 export type BackupPhoto = {
@@ -7,5 +8,7 @@ export type BackupPhoto = {
   cutout: boolean; replaces: string | null; createdAt: string;
 };
 export type BackupItem = Details & { id: string; mainPhotoId: string; createdAt: string; archivedAt: string | null; photos: BackupPhoto[] };
-// Version 1 was made before outfits and trips existed, and version 2 before fit and sleeves.
-export type Backup = { app: 'Worn'; version: 1 | 2 | 3; savedAt: string; items: BackupItem[] } & Partial<Plans>;
+// A photo of an outfit the owner likes.
+export type BackupLook = Pick<BackupPhoto, 'id' | 'width' | 'height' | 'cutout' | 'createdAt'> & { note: string | null };
+// Version 1 was made before outfits and trips existed, and version 2 before fit and sleeves, and version 3 before My style.
+export type Backup = { app: 'Worn'; version: 1 | 2 | 3 | 4; savedAt: string; items: BackupItem[]; style?: Style; looks?: BackupLook[] } & Partial<Plans>;

@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/places', { name: 'Paris' }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/unknown'],
   ];
   await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -442,6 +442,8 @@ test('chat sees the closet, only answers with real clothes, and changes nothing'
 Right now: overcast, 34, feels like 28, wind 5 mph
 Monday 2026-12-28: clear, high 48, low 23, feels like 18 to 43, 0% chance of rain or snow, wind up to 7 mph
 Tuesday 2026-12-29: snow showers, high 30, low 20, feels like 12 to 25, 80% chance of rain or snow, 2.3 in of snow, wind up to 20 mph
+My style:
+Nothing written yet
 My saved outfits:`);
   expect(await told({ place: { ...place, latitude: 1 } })).toContain('could not be loaded');
   for (const p of [{ ...place, latitude: 91 }, { ...place, longitude: '10' }, { ...place, name: '' }, 'Paris']) expect((await send({ place: p })).status).toBe(400);
@@ -507,6 +509,78 @@ test('chat plans a trip around the weather there, and only suggests it', async (
   await call('/trips/delete', { id });
   await call('/delete', { itemIds: [a, b, c] });
 }, 60_000);
+
+test('My style reaches the chat, holds its limits, and stays out of the closet', async () => {
+  type Mine = { style: Record<string, string | null>; looks: { id: string; note: string | null; thumbUrl: string }[]; items: unknown[] };
+  const mine = async () => (await (await call('/items')).json()) as Mine;
+  const blank = { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, preferences: null };
+  const old = await mine();
+  if (old.looks.length) await call('/delete', { photoIds: old.looks.map((l) => l.id) });
+  expect((await call('/style', blank)).status).toBe(200);
+  const count = (await mine()).items.length;
+
+  // Only what is sent changes. Spaces are trimmed, and an empty value clears.
+  await call('/style', { height: ' 5 ft 10 ', weight: '165 lb', preferences: 'Relaxed fits\nNo skinny jeans' });
+  await call('/style', { weight: '' });
+  expect((await mine()).style).toEqual({ ...blank, height: '5 ft 10', preferences: 'Relaxed fits\nNo skinny jeans' });
+  for (const bad of [{ height: 'x'.repeat(81) }, { height: 5 }, { preferences: 'x'.repeat(4001) }]) expect((await call('/style', bad)).status).toBe(400);
+
+  // Remembering adds one line, once, and never pushes anything out.
+  for (let i = 0; i < 2; i++) await call('/style/remember', { text: 'I never  wear yellow' });
+  expect((await mine()).style.preferences).toBe('Relaxed fits\nNo skinny jeans\nI never wear yellow');
+  for (const text of ['', 'x'.repeat(301), null]) expect((await call('/style/remember', { text })).status).toBe(400);
+
+  // Twenty photos at most, even when they arrive together.
+  const first = await upload({ look: true });
+  expect((await call('/looks/note', { id: first, note: 'The long coat' })).status).toBe(200);
+  expect((await call('/looks/note', { id: crypto.randomUUID(), note: 'x' })).status).toBe(404);
+  expect((await call('/looks/note', { id: first, note: 'x'.repeat(301) })).status).toBe(400);
+  const more = await Promise.all(Array.from({ length: 21 }, async () => {
+    const id = crypto.randomUUID();
+    const links = await (await call('/uploads', { id, width: 10, height: 10 })).json() as { fullUrl: string; thumbUrl: string };
+    await Promise.all([put(links.fullUrl), put(links.thumbUrl)]);
+    return (await call(`/uploads/${id}/complete`, { look: true })).status;
+  }));
+  expect(more.filter((s) => s === 200)).toHaveLength(19);
+  expect(more.filter((s) => s === 409)).toHaveLength(2);
+  const full = await mine();
+  expect(full.looks).toHaveLength(20);
+  expect(full.looks[0]).toMatchObject({ id: first, note: 'The long coat' });
+  expect(full.items).toHaveLength(count);
+  expect((await fetch(full.looks[0].thumbUrl.split('?')[0])).ok).toBe(false);
+
+  // The chat is given all of it.
+  const item = (await itemOf(await upload())).id;
+  const sheet = Buffer.from(jpeg).toString('base64');
+  const lookIds = [first, crypto.randomUUID()];
+  const chat = async (text: string, over: object = {}) => call('/chat', { itemIds: [item], sheets: [sheet], today: '2026-12-28', messages: [{ role: 'user', text }], lookIds, lookSheets: [sheet], ...over });
+  const answer = async (text: string, over: object = {}) => (await (await chat(text, over)).json()) as { text: string; remember: string | null; cards: object[]; trip: null };
+  const echo = JSON.parse((await answer('fake:echo')).text);
+  expect(echo.looks).toEqual(['Outfits I like. These are not my clothes.\nLook 1: The long coat\nLook 2: removed, ignore it']);
+  expect(echo).toMatchObject({ sheets: 2, cached: 4 });
+  expect(echo.now).toContain('My style:\nHeight: 5 ft 10\nPreferences:\nRelaxed fits\nNo skinny jeans\nI never wear yellow\nMy saved outfits:');
+  // An app that has not updated yet does not send photos. Something already written is not offered again.
+  expect(JSON.parse((await answer('fake:echo', { lookIds: undefined, lookSheets: undefined })).text).looks).toEqual([]);
+  expect((await answer('fake:remember')).remember).toBeNull();
+  await call('/style', { preferences: 'x'.repeat(3990) });
+  const offered = await answer('fake:remember');
+  expect(offered.remember).toBe('I never wear yellow');
+  expect((await mine()).style.preferences).toBe('x'.repeat(3990));
+  expect((await call('/style/remember', { text: offered.remember })).status).toBe(409);
+  const history = [{ role: 'user', text: 'hi' }, { role: 'assistant', ...offered }, { role: 'user', text: 'fake:echo' }];
+  expect(JSON.parse(JSON.parse((await answer('', { messages: history })).text).before).remember).toBe('I never wear yellow');
+  for (const over of [{ lookSheets: [] }, { lookSheets: [sheet, sheet] }, { lookSheets: ['aGVsbG8='] }, { lookIds: ['x'] }, { lookIds: Array(21).fill(first) }]) expect((await chat('hi', over)).status).toBe(400);
+
+  // Restoring only fills blanks.
+  await call('/style', { preferences: null });
+  await call('/restore/style', { ...blank, height: '6 ft', shoes: '10' });
+  expect((await mine()).style).toEqual({ ...blank, height: '5 ft 10', shoes: '10' });
+  const { url } = await (await call(`/photos/${first}/url`)).json() as { url: string };
+  await call('/delete', { photoIds: full.looks.map((l) => l.id), itemIds: [item] });
+  expect((await fetch(url)).status).toBe(404);
+  expect((await mine()).looks).toEqual([]);
+  await call('/style', blank);
+}, 90_000);
 
 test('finding a city', async () => {
   const find = async (name: unknown) => { const r = await call('/places', { name }); return [r.status, ((await r.json()) as { places?: { name: string }[] }).places?.map((p) => p.name)]; };

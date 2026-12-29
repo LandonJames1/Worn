@@ -19,6 +19,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
   1. Chat, closet advice (what is missing, what there is too much of), and outfits: built 2026-12-28, waiting for the owner to test. Tested only with made-up answers, so real answers and their cost are not checked yet.
   2. Weather: built 2026-12-28, waiting for the owner to test. They could not test part 1 yet and said to continue. The owner picks their city in Settings, and each chat message then includes the 16-day forecast from Open-Meteo.
   3. Trips planned by Claude: built 2026-12-28, waiting for the owner to test. The plan is outfits plus extra pieces, saved with one button, and the existing packing list follows from it.
+- My style, approved 2026-12-29: built, waiting for the owner to test. About me, preferences, and photos of outfits they like, all used by the chat. Tested only with made-up answers.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -41,6 +42,10 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Claude may cost up to $5 a month, and as little as possible. Use the cheapest model that does the job: Claude Haiku 5.5 for details, and one step up, Claude Sonnet 5.6, for the chat.
 - Chats are not saved. A chat lasts until New chat is tapped or the app closes.
 - In the chat Claude only suggests. Nothing is saved, changed, or archived until the owner taps.
+- My style is in Settings: height, weight, build, top, pants, and shoe sizes (no age), preferences in their own words, and up to 20 photos of outfits they like, each with an optional note. All optional. It is sent to Anthropic with each chat message.
+- Outfit photos come from the camera roll. There is no Pinterest connection.
+- When the owner says something lasting about their taste in the chat, Claude offers a button that adds it to their preferences. Nothing is added without a tap.
+- My style is included in backups.
 - Long-term goal: the app should help me dress better, not just track my closet.
 - Brand and size are optional. I may add them later.
 - A label photo is optional and can be added any time. I type in any label details myself.
@@ -149,6 +154,8 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - AI usage: tokens and cost of each request to Claude
 - Outfits: name, and the items in each
 - Trips: dates, destination, and chosen outfits and items
+- Style: one row with what the owner says about themselves
+- Looks: photos of outfits they like, with a note. The photo is in Photos, without an item
 - Packing list: worked out from the trip's outfits and items. Only the checked items are stored
 
 ## Technical notes
@@ -190,6 +197,9 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Weather: Open-Meteo is free for personal use, needs no key, and asks for a link next to its data, which is in Settings. The server asks it, so it is only ever sent a city. The city is kept on the phone and removed when signing out. If the forecast fails, the chat still works.
 - Claude can look up the weather for any city and dates while it answers, up to 4 times per message. Days within about two weeks get the forecast. Later days get what those dates were like in the last three years, from Open-Meteo's past weather. Each lookup adds a turn, which costs extra.
 - Saving a trip plan for a trip that is already saved only adds to it. Its name, dates, and packed items stay.
+- Outfits they like are drawn 6 to a sheet, labeled "Look 1" and so on, and reused like the closet sheets. What is written in My style is sent fresh each time, so editing it does not make the closet cost full price again.
+- The same photo can be in the closet and in My style, because it gets a different id in each.
+- Restoring My style from a backup only fills blanks and adds missing photos.
 - An app update waits while a chat is open, because it would end the chat.
 - Colors share one text field, as "Navy, White". Items from before 2026-12-28 with one color needed no change.
 - A filled-in detail is only offered something that adds to it: more colors that include the current ones, or a label's exact fabric or brand. Items already in the closet are listed under Suggestions in Review only if Claude was asked after their last change.

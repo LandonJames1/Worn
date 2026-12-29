@@ -7,7 +7,7 @@ import { ZipWriter, openZip } from './zip';
 // One backup or restore runs at a time, and keeps going if you look at another page.
 export type Job = {
   kind: 'backup' | 'restore'; running: boolean; done: number; total: number;
-  file?: File; items?: number; photos?: number; result?: { restored: number; here: number; failed: string[]; outfits: number; trips: number }; error?: string;
+  file?: File; items?: number; photos?: number; result?: { restored: number; here: number; failed: string[]; outfits: number; trips: number; looks: number; missed?: string }; error?: string;
 };
 let job: Job | null = null;
 const watchers = new Set<() => void>();
@@ -50,7 +50,7 @@ type Links = Record<(typeof PARTS)[number]['link'], string | null>;
 
 export const makeBackup = () => start('backup', 0, async (step, stopped) => {
   const closet = await api<Backup>('/export');
-  const photos = closet.items.flatMap((i) => i.photos);
+  const photos = [...closet.items.flatMap((i) => i.photos), ...(closet.looks ?? [])];
   step({ total: photos.length });
   const zip = new ZipWriter();
   await zip.add('closet.json', new Blob([JSON.stringify(closet, null, 1)]));
@@ -76,26 +76,27 @@ export async function openBackup(file: Blob) {
   let closet: Backup;
   try { closet = JSON.parse(text); } catch { throw new Error('This file is not a Worn backup'); }
   if (closet?.app !== 'Worn' || !Array.isArray(closet.items)) throw new Error('This file is not a Worn backup');
-  if (![1, 2, 3].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
+  if (![1, 2, 3, 4].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
   return { closet, read };
 }
 
 // Adds what is missing and leaves everything else alone, so it is safe to run again after a problem.
 export const restoreBackup = ({ closet, read }: Awaited<ReturnType<typeof openBackup>>, reload: () => Promise<void>) =>
   start('restore', closet.items.length, async (step, stopped) => {
-    const result = { restored: 0, here: 0, failed: [] as string[], outfits: 0, trips: 0 };
+    const result = { restored: 0, here: 0, failed: [] as string[], outfits: 0, trips: 0, looks: 0, missed: undefined as string | undefined };
+    const send = async (links: { id: string } & Record<string, unknown>) => {
+      await Promise.all(PARTS.map(async (x) => {
+        const url = links[x.put] as string | null;
+        if (!url) return;
+        const blob = await read(x.name(links.id), x.cutout ? 'image/png' : 'image/jpeg');
+        if (!blob) throw new Error('A photo is missing from this backup');
+        await put(url, blob);
+      }));
+    };
     const one = async (item: BackupItem) => {
       const { photos } = await api<{ photos: ({ id: string; done: boolean } & Record<string, string | null>)[] }>('/restore/start', { item });
       if (!photos.length) return false;
-      for (const links of photos) {
-        await Promise.all(PARTS.map(async (x) => {
-          const url = links[x.put];
-          if (!url) return;
-          const blob = await read(x.name(links.id), x.cutout ? 'image/png' : 'image/jpeg');
-          if (!blob) throw new Error('A photo is missing from this backup');
-          await put(url, blob);
-        }));
-      }
+      for (const links of photos) await send(links);
       return (await api<{ photos: number }>('/restore/finish', { item })).photos > 0;
     };
     await inThrees(closet.items, async (item) => {
@@ -111,6 +112,23 @@ export const restoreBackup = ({ closet, read }: Awaited<ReturnType<typeof openBa
     // Outfits and trips point at items, so they wait until every item is back.
     if (!result.failed.length && !stopped() && (closet.outfits?.length || closet.trips?.length)) {
       Object.assign(result, await twice(() => api<{ outfits: number; trips: number }>('/restore/plans', { outfits: closet.outfits, trips: closet.trips })));
+    }
+    // My style only fills blanks, and photos that are already here are left alone.
+    if (!stopped()) {
+      try {
+        if (closet.style) await twice(() => api('/restore/style', closet.style));
+        for (const { id, width, height, cutout, note, createdAt } of closet.looks ?? []) {
+          if (stopped()) break;
+          const added = await twice(async () => {
+            const links = await api<{ done: boolean }>('/uploads', { id, width, height, cutout });
+            if (links.done) return false;
+            await send({ ...links, id });
+            await api(`/uploads/${id}/complete`, { look: { note, createdAt } });
+            return true;
+          });
+          if (added) result.looks++;
+        }
+      } catch (e) { result.missed = e instanceof Error ? e.message : 'Something went wrong'; }
     }
     await reload();
     return { result };
