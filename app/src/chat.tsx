@@ -9,7 +9,7 @@ import type { Closet, Shown } from './api';
 import type { Shared } from './closet';
 import { fit } from './cutout';
 import { Figure, JacketButton } from './figure';
-import { TOUCH } from './keyboard';
+import { covered, TOUCH } from './keyboard';
 import { asWorn, find } from './outfits';
 import { suggestedFor } from './suggest';
 import { dates } from './trips';
@@ -279,10 +279,10 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
     const field = box.current!;
     if (!seen) return;
     const fit = () => {
-      const typing = document.activeElement === field && seen.scale === 1 && innerHeight - seen.height > 100;
+      const typing = document.activeElement === field && covered() > 0;
       main.style.height = typing ? `${seen.height}px` : '';
       main.style.top = typing ? `${seen.offsetTop}px` : '';
-      if (!typing && document.activeElement !== field && scrollY) scrollTo(0, 0);
+      if (document.activeElement !== field && (scrollY || seen.offsetTop)) scrollTo(0, 0);
     };
     let wait: ReturnType<typeof setTimeout>;
     // The keyboard takes a moment to slide away, and the iPhone may still move the page until then.
@@ -354,7 +354,8 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
   const ready = !!closet.ai?.ready;
   return (
     <>
-      <div className="talk" ref={talk}>
+      {/* A tap on the messages always puts the keyboard away. */}
+      <div className="talk" ref={talk} onClick={() => { if (TOUCH) box.current?.blur(); }}>
       <h1><span>Chat</span></h1>
       {messages.length > 0 && (
         <div className="finder end"><button className="filter" disabled={busy} onClick={() => {

@@ -81,7 +81,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Pop-ups show at the top of the screen for 1.5 seconds, or 3 if they have Undo or a long message. The upload message clears itself after 3.
 - Nothing on a page touches the edges of the screen, least of all photos.
 - Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from a small solid button, "54 to review", between the closet's name and its count. It is as tall as the count and stands on the same line. It must stay solid, because plain text blended in too much. It shows when something is waiting. Archive is in Settings.
-- The bottom bar never rides up on top of the keyboard. It is hidden while typing.
+- The bottom bar never rides up on top of the keyboard. It is hidden only while the keyboard is open.
 - An item's page title is its name, or a description such as "White T-shirt" if it has none. The name is not repeated in the details.
 - Item, outfit, and trip pages have one row of matching buttons. Every photo action is in one list under Photos.
 - Light and dark mode, following the iPhone setting.
@@ -222,7 +222,9 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Neon's free plan allows 10 branches, and all 10 are in use. An old backup branch has to go before a new one can be made. Ask first. Until then, `node scripts/save-tables.mjs real` saves the closet's data, without photos, to `backups/` on the owner's Mac, which git ignores.
 - Changing an item's type clears a fit or sleeves that the new type cannot have.
 - iPhones have a bug where anything fixed to the bottom can stay in the middle of the screen after the keyboard closes (WebKit 297779). So on the chat page nothing is fixed: the page is as tall as the screen, and only the messages scroll. Do not make its box or the bottom bar fixed again there.
-- `app/src/keyboard.ts` hides the bottom bar while a text field is in use, on touch screens only. Sending a chat message closes the keyboard.
+- Never set a page's height in `vh`. In a home screen app it includes the clock area above the page, so the page is about 59 points too tall and the bottom bar is pushed off the screen (WebKit 316008). The chat page fills its box with `inset: 0` instead.
+- `app/src/keyboard.ts` hides the bottom bar while the keyboard is open, on touch screens only. It checks how much of the page is covered, because a field can stay selected after the keyboard is gone. Sending a chat message closes the keyboard.
+- Playwright cannot show how a home screen app and its keyboard behave. Check layout or keyboard changes in Xcode's iPhone simulator (iOS 26.5), with the app added to the home screen, both with the full keyboard and with only the strip that a connected keyboard leaves. On 2026-12-29 it showed both chat bugs, and that they were fixed.
 - The bottom bar is replaced by the action buttons while items are picked.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
 - Resize photos on the phone and convert them to JPEG before uploading. Upload a few at a time, show progress, and allow retrying failures without redoing the rest.

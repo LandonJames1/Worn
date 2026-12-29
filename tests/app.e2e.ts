@@ -556,6 +556,18 @@ test('name an item and find it, with the bottom bar always in place and nothing 
 });
 
 test('the bottom bar steps aside while typing, on every page', async ({ page, request }) => {
+  // Stands in for the iPhone keyboard, which opens a moment after a field is selected.
+  await page.addInitScript(() => {
+    const seen = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { value: seen });
+    const set = () => setTimeout(() => {
+      const open = document.activeElement?.matches('textarea, input:not([type=checkbox], [type=file], [type=date])');
+      seen.height = open ? innerHeight - 336 : innerHeight;
+      seen.dispatchEvent(new Event('resize'));
+    }, 250);
+    document.addEventListener('focusin', set);
+    document.addEventListener('focusout', set);
+  });
   await signIn(page);
   await pick(page).setInputFiles(await photos(page, 1));
   await uploaded(page, 1);
@@ -576,7 +588,7 @@ test('the bottom bar steps aside while typing, on every page', async ({ page, re
     await expect(bar, name).toBeHidden();
     if (hash === '#/chat') {
       const ask = (await page.locator('.ask').boundingBox())!;
-      expect(Math.abs(ask.y + ask.height - page.viewportSize()!.height)).toBeLessThanOrEqual(1);
+      expect(Math.abs(ask.y + ask.height - (page.viewportSize()!.height - 336))).toBeLessThanOrEqual(1);
     }
     await field.blur();
     await expect(bar, name).toBeVisible();
@@ -641,6 +653,27 @@ test('the chat stays in place after the keyboard closes, whatever the iPhone rep
     await expect(page.getByText('Claude is thinking')).toHaveCount(0);
     await settled();
   }
+  // The keyboard goes away but the box stays selected, with only the thin strip above the keyboard left. The bar comes back.
+  await box.click();
+  await cover(350, 0);
+  await expect(bar).toBeHidden();
+  await cover(screen - 60, 0);
+  await expect(bar).toBeVisible();
+  await expect(box).toBeFocused();
+  expect(await bottom(bar)).toBe(screen - 60);
+  expect(await bottom(ask)).toBe(Math.round((await bar.boundingBox())!.y));
+  // Selected without any keyboard at all.
+  await cover(screen, 0);
+  await page.waitForTimeout(800);
+  await settled();
+  // A tap on the messages puts the keyboard away, even if the iPhone goes on saying that it is there.
+  await cover(350, 0);
+  await expect(bar).toBeHidden();
+  await page.locator('.said').last().click();
+  await expect(box).not.toBeFocused();
+  await settled();
+  // The page has nothing to scroll, so the iPhone cannot push it up or down.
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight)).toBe(0);
   // Only the messages scroll.
   const talk = page.locator('.talk');
   await page.waitForTimeout(800);

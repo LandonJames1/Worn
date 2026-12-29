@@ -235,10 +235,10 @@ dialog::backdrop { background: #0009; }
 
 /* Chat. An iPhone can leave whatever is fixed to the bottom in the middle of the screen after its keyboard closes. So nothing
    here is fixed: the page is exactly as tall as the screen, the messages scroll inside it, and the box and the bottom bar come
-   last. While typing, chat.tsx makes the page end at the keyboard. */
+   last. While typing, chat.tsx makes the page end at the keyboard. Its height is never set in vh: in a home screen app that
+   includes the clock area above the page, which pushes the bottom bar off the screen (WebKit 316008). */
 html:has(.talk) { overflow: hidden; }
-main:has(> .talk) { position: absolute; inset: 0 0 auto; display: flex; flex-direction: column; height: 100dvh; padding: 0; }
-@media (display-mode: standalone) { main:has(> .talk) { height: 100vh; } }
+main:has(> .talk) { position: absolute; inset: 0; display: flex; flex-direction: column; margin: 0 auto; padding: 0; }
 main:has(> .talk) > * { flex: none; }
 main > .talk { flex: 1; min-height: 0; padding-top: var(--safe-t); overflow-y: auto; overscroll-behavior: contain; }
 main:has(> .talk) > nav { position: relative; }
