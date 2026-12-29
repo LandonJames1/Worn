@@ -1,5 +1,6 @@
 import type { Details, Suggestion } from '../../shared/lists';
 import type { Plans } from '../../shared/plans';
+import type { Place } from '../../shared/weather';
 import type { Part } from './cutout';
 
 const API = import.meta.env.VITE_API_URL as string;
@@ -29,7 +30,15 @@ async function clearPhotos(keep?: string) {
 // Photos saved by older versions of the app are no longer used.
 if ('caches' in window) void clearPhotos(PHOTO_CACHE);
 
+// The city for the weather. It is only kept on this phone, and goes away when signing out.
+const PLACE_KEY = `worn-city:${BASE}`;
+export function savedPlace(): Place | null {
+  try { return JSON.parse(localStorage.getItem(PLACE_KEY) ?? 'null'); } catch { return null; }
+}
+export const savePlace = (place: Place | null) => (place ? localStorage.setItem(PLACE_KEY, JSON.stringify(place)) : localStorage.removeItem(PLACE_KEY));
+
 async function clearPhone() {
+  savePlace(null);
   localStorage.removeItem(TOKEN_KEY);
   await clearPhotos();
   onSignedOut();

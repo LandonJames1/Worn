@@ -232,3 +232,6 @@ dialog::backdrop { background: #0009; }
 .ask textarea { display: block; flex: 1; min-width: 0; min-height: 50px; padding: 13px 14px; background: var(--fill); font-size: max(16px, 1rem); line-height: 1.35; resize: none; }
 .ask textarea::placeholder { color: var(--soft); opacity: 1; }
 .ask .main { flex: none; width: 50px; padding: 0; }
+.city { display: flex; gap: 8px; }
+.city input { flex: 1; min-width: 0; min-height: 50px; margin: 0; }
+.credit { display: inline-flex; align-items: center; color: var(--soft); font-size: .85rem; text-decoration: underline; text-underline-offset: 3px; }

@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/places', { name: 'Paris' }], ['/unknown'],
   ];
   await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -433,6 +433,18 @@ test('chat sees the closet, only answers with real clothes, and changes nothing'
   expect(echo.now).toContain('2026-12-28');
   expect(echo.now).toContain('- Friday: 2, 1');
   expect(JSON.parse(echo.before)).toMatchObject({ reply: 'You said: hello', cards: [{ items: [2, 1] }, { items: [1] }] });
+  // The weather comes along once a city is picked. A broken forecast never stops the chat.
+  const place = { name: 'Springfield, Illinois', latitude: 39.8, longitude: 10 };
+  const told = async (over: object) => JSON.parse(((await (await send({ messages, ...over })).json()) as Answer).text!).now as string;
+  expect(echo.now).toContain('Monday, 2026-12-28');
+  expect(echo.now).toContain('have not picked their city');
+  expect(await told({ place })).toContain(`Weather in Springfield, Illinois:
+Right now: overcast, 34, feels like 28, wind 5 mph
+Monday 2026-12-28: clear, high 48, low 23, feels like 18 to 43, 0% chance of rain or snow, wind up to 7 mph
+Tuesday 2026-12-29: snow showers, high 30, low 20, feels like 12 to 25, 80% chance of rain or snow, 2.3 in of snow, wind up to 20 mph
+My saved outfits:`);
+  expect(await told({ place: { ...place, latitude: 1 } })).toContain('could not be loaded');
+  for (const p of [{ ...place, latitude: 91 }, { ...place, longitude: '10' }, { ...place, name: '' }, 'Paris']) expect((await send({ place: p })).status).toBe(400);
   // A long chat drops its start, and still begins with a question that has the closet in it.
   const long = [...Array.from({ length: 20 }, () => messages.slice(0, 2)).flat(), messages[2]];
   expect(JSON.parse(((await (await send({ messages: long })).json()) as Answer).text!)).toMatchObject({ turns: `${'ua'.repeat(10)}u`, sheets: 1 });
@@ -450,6 +462,13 @@ test('chat sees the closet, only answers with real clothes, and changes nothing'
   await call('/outfits/delete', { id: outfit });
   expect((await call('/delete', { itemIds: [a, b, c] })).status).toBe(200);
 }, 60_000);
+
+test('finding a city', async () => {
+  const find = async (name: unknown) => { const r = await call('/places', { name }); return [r.status, ((await r.json()) as { places?: { name: string }[] }).places?.map((p) => p.name)]; };
+  const both = ['Springfield, Illinois', 'Springfield, Missouri'];
+  expect(await Promise.all(['Springfield', 'Springfield, IL', 'Springfield IL', 'Paris', 'Nowhere'].map(find))).toEqual([[200, both], [200, both], [200, both], [200, ['Paris, Île-de-France, France']], [200, []]]);
+  expect((await Promise.all(['Broken', '', 'x'.repeat(81), 5].map(find))).map(([s]) => s)).toEqual([502, 400, 400, 400]);
+});
 
 test('signing out ends the session', async () => {
   const { token: t } = await (await call('/sign-in', { email, password }, '')).json() as { token: string };

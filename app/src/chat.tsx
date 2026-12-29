@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MOST_CHARS, MOST_SHEETS, PER_SHEET, SHEET } from '../../shared/chat';
 import type { ChatCard, ChatMessage } from '../../shared/chat';
-import { api, loadThumb } from './api';
+import { api, loadThumb, savedPlace } from './api';
 import type { Closet, Item } from './api';
 import type { Shared } from './closet';
 import { fit } from './cutout';
@@ -100,7 +100,7 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
       }
       const today = new Date();
       const answer = await api<{ text: string; cards: ChatCard[]; spent?: number; error?: string }>('/chat', {
-        itemIds: order.current, sheets, messages: messages satisfies ChatMessage[],
+        itemIds: order.current, sheets, messages: messages satisfies ChatMessage[], place: savedPlace(),
         today: [today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-'),
       });
       if (mine !== run.current) return;

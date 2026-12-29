@@ -12,6 +12,8 @@ import type { PhotoKind } from './claude';
 import { chat } from './chat';
 import { MOST_CHARS, MOST_SHEETS, PER_SHEET } from '../shared/chat';
 import type { ChatMessage } from '../shared/chat';
+import { findPlaces, forecast } from './weather';
+import type { Place } from '../shared/weather';
 import type { Outfit, Plans, Trip } from '../shared/plans';
 import type { Backup, BackupItem, BackupPhoto } from '../shared/backup';
 
@@ -748,18 +750,47 @@ function readChat(v: unknown): ChatMessage[] | null {
   return read.every((m) => m !== null) ? read : null;
 }
 
+function readPlace(v: unknown): Place | null {
+  const p = v as Place | null;
+  const name = text(p?.name);
+  const within = (n: unknown, most: number) => typeof n === 'number' && Math.abs(n) <= most;
+  return p && name && name.length <= 200 && within(p.latitude, 90) && within(p.longitude, 180) ? { name, latitude: p.latitude, longitude: p.longitude } : null;
+}
+// Finds cities by name. The one that is picked is kept on the phone, not here.
+app.post('/places', async (c) => {
+  const typed = text((await readBody(c)).name);
+  if (typed.length < 2 || typed.length > TEXT_LIMIT) return fail(c, 400, 'Enter a city');
+  try {
+    return c.json({ places: await findPlaces(typed) });
+  } catch (e) {
+    console.warn('City search failed:', e instanceof Error ? e.message : e);
+    return fail(c, 502, 'The weather service is not responding. Try again in a minute.');
+  }
+});
+// Chat still works without the forecast.
+async function weatherAt(place: Place | null) {
+  if (!place) return 'Weather: they have not picked their city.';
+  try {
+    return `Weather in ${place.name}:\n${await forecast(place)}`;
+  } catch (e) {
+    console.warn('Forecast failed:', e instanceof Error ? e.message : e);
+    return `They live in ${place.name}. The forecast could not be loaded just now.`;
+  }
+}
+
 app.post('/chat', async (c) => {
   const body = await readBody(c);
   const itemIds = idList(body.itemIds, MOST_SHEETS * PER_SHEET);
   const messages = readChat(body.messages);
   const sheets = body.sheets as string[];
-  if (!itemIds || !messages || !body.today || !isDay(body.today) || !Array.isArray(sheets) || sheets.length !== Math.ceil(itemIds.length / PER_SHEET)
+  const place = readPlace(body.place);
+  if (!itemIds || !messages || (body.place && !place) || !body.today || !isDay(body.today) || !Array.isArray(sheets) || sheets.length !== Math.ceil(itemIds.length / PER_SHEET)
     || !sheets.every((s) => typeof s === 'string' && s.length <= MAX_ASK_CHARS && /^\/9j\/[\w+/]*=*$/.test(s))) return fail(c, 400, 'That message could not be sent');
   if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
   if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Chat is paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
-  const [{ rows }, guesses, { outfits }] = await Promise.all([
+  const [{ rows }, guesses, { outfits }, weather] = await Promise.all([
     pool.query(`select id, ${FIELDS.join(', ')} from items where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [itemIds]),
-    suggestions(), plans(),
+    suggestions(), plans(), weatherAt(place),
   ]);
   // What the owner entered, then what Claude guessed for the blanks, marked as a guess.
   const known = new Map<string, string>(rows.map((i) => [i.id, FIELDS.flatMap((f) => {
@@ -769,7 +800,7 @@ app.post('/chat', async (c) => {
 
   const ask = async () => {
     try {
-      const { answer, refused, usage } = await chat({ itemIds, sheets, messages, today: body.today as string, known, outfits });
+      const { answer, refused, usage } = await chat({ itemIds, sheets, messages, today: body.today as string, weather, known, outfits });
       await pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
         ['chat', usage.model, usage.input, usage.output, usage.dollars]);
       const spent = await spentThisMonth();

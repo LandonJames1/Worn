@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { signOut } from './api';
+import type { Place } from '../../shared/weather';
+import { api, savePlace, savedPlace, signOut } from './api';
 import { clearJob, makeBackup, openBackup, restoreBackup, useJob } from './backup';
 import type { Shared } from './closet';
 import { COLUMNS, saveColumns, savedColumns } from './pinch';
@@ -26,6 +27,37 @@ async function save(file: File) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   return true;
+}
+
+function City({ offline }: { offline: boolean }) {
+  const [place, setPlace] = useState(savedPlace);
+  const [found, setFound] = useState<Place[] | null>(null);
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pick = (p: Place | null) => { savePlace(p); setPlace(p); setFound(null); setTyped(''); setError(''); };
+  return (
+    <>
+      <h2>City</h2>
+      {place ? <div className="offer"><p><b>{place.name}</b></p><button onClick={() => pick(null)}>Change</button></div> : (
+        <form className="city" onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError('');
+          setFound(null);
+          try { setFound((await api<{ places: Place[] }>('/places', { name: typed.trim() })).places); } catch (err) { setError(message(err)); }
+          setBusy(false);
+        }}>
+          <input value={typed} aria-label="City" placeholder="City" maxLength={80} autoComplete="off" autoCorrect="off" autoCapitalize="words" enterKeyHint="search" disabled={offline} onChange={(e) => setTyped(e.target.value)} />
+          <button className="main" disabled={busy || offline || typed.trim().length < 2}>{busy ? 'Finding…' : 'Find'}</button>
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {found && !found.length && <p role="status">No city found</p>}
+      {!!found?.length && <div className="options" role="group" aria-label="Cities">{found.map((p) => <button key={p.name} onClick={() => pick(p)}>{p.name}</button>)}</div>}
+      <a className="credit" href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>
+    </>
+  );
 }
 
 export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
@@ -85,6 +117,7 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
           e.target.value = '';
           if (file) void choose(file);
         }} />
+        <City offline={offline} />
         <h2>Items per row</h2>
         <div className="segments" role="group" aria-label="Items per row">
           {COLUMNS.map((n) => <button key={n} aria-pressed={cols === n} onClick={() => { setCols(n); saveColumns(n); }}>{n}</button>)}

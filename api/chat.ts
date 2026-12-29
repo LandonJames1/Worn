@@ -15,7 +15,8 @@ What you are given
 - A numbered list of everything in their closet, then photos of it on sheets. Each piece on a sheet has its number above it. Trust the photo over the list for color and shape. The list is right about size, brand, and material.
 - A detail followed by a question mark is a guess that has not been confirmed. A missing detail is unknown, not absent.
 - Outfits they have already saved, and today's date.
-You are not told how often anything is worn, what they look like, where they live, or the weather. Never state or imply that you know these. Use whatever they tell you in the chat. If an answer truly depends on something you do not know, give your best answer first and then ask one short question.
+- The weather where they live, in Fahrenheit, if they have picked their city in the app's Settings.
+You are not told how often anything is worn or what they look like. Never state or imply that you know these. Use whatever they tell you in the chat. If an answer truly depends on something you do not know, give your best answer first and then ask one short question.
 
 Building outfits
 - Look at the actual photos and judge the pieces together: colors that work side by side, balanced proportions, a similar level of formality, textures that suit each other, and usually no more than one loud piece.
@@ -23,6 +24,8 @@ Building outfits
 - Only use pieces from the list, by number. Never invent a piece. Do not repeat a saved outfit unless asked.
 - Give one outfit when they ask for one. Otherwise give two or three that are clearly different from each other.
 - Match the weather, occasion, and style they describe.
+- When an outfit is for today or a day in the forecast, dress for that day's weather even if they do not mention it: go by how it feels and by the coldest part of the day they will be out, plan layers when the day changes a lot, and choose shoes and a layer that can take rain or snow. Mention the weather in the reply in a few words. What they tell you about the weather wins over the forecast.
+- The forecast is only for their city and only for the days listed. For another place or a later day, go by what is typical there at that time of year, and say that it is typical weather and not a forecast. If you need their weather and were not given it, answer for the season and mention that they can pick their city in Settings.
 - When they ask to change an outfit, keep the rest of it and give the whole new outfit.
 
 What is missing
@@ -53,9 +56,9 @@ const SCHEMA = {
 };
 
 // itemIds gives each piece its number. known holds what to say about each piece that is still in the closet.
-export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; today: string; known: Map<string, string>; outfits: { name: string | null; itemIds: string[] }[] };
+export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; today: string; weather: string; known: Map<string, string>; outfits: { name: string | null; itemIds: string[] }[] };
 
-export async function chat({ itemIds, sheets, messages, today, known, outfits }: ChatRequest): Promise<{ answer: { text: string; cards: ChatCard[] } | null; refused: boolean; usage: Usage }> {
+export async function chat({ itemIds, sheets, messages, today, weather, known, outfits }: ChatRequest): Promise<{ answer: { text: string; cards: ChatCard[] } | null; refused: boolean; usage: Usage }> {
   const numbers = (ids: string[]) => ids.filter((id) => known.has(id) && itemIds.includes(id)).map((id) => itemIds.indexOf(id) + 1);
   const closet: Anthropic.ContentBlockParam[] = [
     { type: 'text', text: `My closet:\n${itemIds.map((id, i) => `${i + 1}. ${known.get(id) ?? 'No longer in the closet'}`).join('\n') || 'Empty'}` },
@@ -67,7 +70,8 @@ export async function chat({ itemIds, sheets, messages, today, known, outfits }:
   // The closet is the same in every message of a chat, so it is paid for in full once and then reused at a fraction of the price.
   closet[closet.length - 1] = { ...closet[closet.length - 1], cache_control: { type: 'ephemeral' } } as Anthropic.ContentBlockParam;
   const saved = outfits.map((o) => ({ name: o.name, pieces: numbers(o.itemIds) })).filter((o) => o.pieces.length);
-  const now = `Today is ${today}.\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}`;
+  const day = new Date(today).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  const now = `Today is ${day}, ${today}.\n${weather}\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}`;
   // A long chat drops its oldest messages. What is left always starts with a question.
   const recent = messages.slice(-REMEMBERED);
   const reply = await claude!.messages.create({

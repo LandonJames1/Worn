@@ -661,6 +661,23 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   expect(sent[3].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
   expect(sent[3].sheets).toEqual(sent[0].sheets);
 
+  // A city picked in Settings goes along with the next message, and stays after reopening.
+  expect((sent[3] as unknown as { place: unknown }).place).toBeNull();
+  await openSettings(page);
+  await page.getByLabel('City', { exact: true }).fill('Atlantis');
+  await page.getByRole('button', { name: 'Find' }).click();
+  await expect(page.getByText('No city found')).toBeVisible();
+  await page.getByLabel('City', { exact: true }).fill('Springfield, IL');
+  await page.getByRole('button', { name: 'Find' }).click();
+  await page.screenshot({ path: 'test-results/city.png', fullPage: true });
+  await page.getByRole('button', { name: 'Springfield, Illinois' }).click();
+  await expect(page.getByRole('button', { name: 'Change' })).toBeVisible();
+  await tab(page, 'Chat').click();
+  await box.fill('What about tomorrow?');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.getByText('You said: What about tomorrow?')).toBeVisible();
+  expect((sent[4] as unknown as { place: unknown }).place).toEqual({ name: 'Springfield, Illinois', latitude: 39.8, longitude: 10 });
+
   // The box stays above the bottom bar, and nothing touches the edges.
   const [ask, bar] = [(await page.locator('.ask').boundingBox())!, (await page.getByRole('navigation').boundingBox())!];
   expect(Math.abs(ask.y + ask.height - bar.y)).toBeLessThanOrEqual(1);
@@ -676,7 +693,12 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   await page.getByRole('button', { name: 'New chat' }).click();
   await tab(page, 'Closet').click();
   await expect(tiles(page)).toHaveCount(3);
-  await page.screenshot({ path: 'test-results/chat-closet.png' });
+  await openSettings(page);
+  await page.reload();
+  await expect(page.getByText('Springfield, Illinois')).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByLabel('Password')).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('worn-city')))).toEqual([]);
 });
 
 test('the closet opens without a connection, view only', async ({ request, baseURL }, info) => {
