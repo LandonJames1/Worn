@@ -1,19 +1,20 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { TEXT_LIMIT } from '../../shared/lists';
+import { TEXT_LIMIT, groupOfType } from '../../shared/lists';
 import type { Outfit } from '../../shared/plans';
 import { api } from './api';
 import type { Closet, Item } from './api';
 import { Browser, inCloset } from './closet';
 import type { Shared } from './closet';
-import { EVERYTHING, flip, groupOf } from './filter';
+import { EVERYTHING, flip } from './filter';
+import { likelyType } from './suggest';
 import { Figure, JacketSwitch } from './figure';
 import { QuickRow, Thumb, Tile, mainPhoto, message, plural, title } from './ui';
 
 export const find = (closet: Closet, ids: string[]) => ids.map((id) => closet.items.find((i) => i.id === id)).filter((i): i is Item => !!i);
 // Top to bottom, the way clothes are worn.
 const WORN = ['Layers', 'Tops', 'Bottoms', 'Shoes', 'Accessories', 'Other'];
-export const asWorn = (items: Item[]) => [...items].sort((a, b) => WORN.indexOf(groupOf(a) ?? 'Other') - WORN.indexOf(groupOf(b) ?? 'Other'));
+export const asWorn = (items: Item[]) => [...items].sort((a, b) => WORN.indexOf(groupOfType(likelyType(a)) ?? 'Other') - WORN.indexOf(groupOfType(likelyType(b)) ?? 'Other'));
 
 export function outfitName(outfit: Outfit, closet: Closet) {
   if (outfit.name) return outfit.name;

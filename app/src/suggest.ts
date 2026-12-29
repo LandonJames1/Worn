@@ -26,6 +26,8 @@ export function suggestedFor(item: Item): Partial<Suggestion> {
     return f === 'brand' && item.guess?.brand === now;
   }).map((f) => [f, item.suggestion![f]]));
 }
+// For drawing outfits. An item waiting for review has no type yet, so Claude's suggestion stands in, without being saved.
+export const likelyType = (item: Item) => item.type ?? item.suggestion?.type ?? null;
 // Items already in the closet that Claude has something new to say about, since they were last changed by hand.
 export const withSuggestions = (closet: Closet) => closet.items.filter((i) => i.type && !i.archived && i.news && Object.keys(suggestedFor(i)).length > 0);
 

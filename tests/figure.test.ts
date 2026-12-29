@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { arrange, hasJacket } from '../shared/figure';
+import { arrange, collar, hasJacket } from '../shared/figure';
 import { TYPES } from '../shared/lists';
 
 const SHAPES: Record<string, [number, number]> = { Jeans: [40, 100], Pants: [40, 100], Shorts: [86, 100], Shoes: [128, 100], 'T-shirt': [120, 90], Coat: [63, 100] };
@@ -57,5 +57,46 @@ test('every piece is whole, in proportion, and inside a 3 by 4 frame, whatever t
       expect(s.x + s.width).toBeLessThan(f.width);
       expect(s.y + s.height).toBeLessThan(f.height);
     }
+  }
+});
+
+// Outlines like real photos: a puffer with a hood, a wide sweater with its sleeves down, and a T-shirt with its sleeves out.
+const outline = (list: [number, number][]) => Array.from({ length: 48 }, (_, i) => {
+  const y = i / 47;
+  const b = list.findIndex(([at]) => at >= y);
+  if (b <= 0) return list[0][1];
+  const [[y0, a], [y1, c]] = [list[b - 1], list[b]];
+  return a + (c - a) * (y - y0) / (y1 - y0);
+});
+const PUFFER = { width: 295, height: 345, sides: outline([[0, .05], [.08, .13], [.24, .15], [.3, .28], [.6, .42], [.95, .5], [1, .45]]) };
+const SWEATER = { width: 270, height: 300, sides: outline([[0, .15], [.05, .25], [.2, .4], [.6, .48], [1, .5]]) };
+const TEE = { width: 120, height: 100, sides: outline([[0, .1], [.05, .2], [.28, .5], [.36, .42], [.38, .3], [1, .3]]) };
+
+test('a hood goes above the shoulders, and only a hood', () => {
+  expect(collar('Jacket', PUFFER)).toBeGreaterThan(.2);
+  expect(collar('Jacket', PUFFER)).toBeLessThan(.34);
+  for (const [type, shape] of [['Jacket', SWEATER], ['Coat', { ...SWEATER, sides: undefined }], ['T-shirt', PUFFER], ['Sweater', SWEATER]] as const) expect(collar(type, shape)).toBe(0);
+});
+
+test('a jacket covers a wide sweater, and a T-shirt stays inside the sweater', () => {
+  const pieces = [{ id: 'jacket', type: 'Jacket', shape: PUFFER }, { id: 'sweater', type: 'Sweater', shape: SWEATER }, { id: 'tee', type: 'T-shirt', shape: TEE }, piece('Pants'), piece('Hat')];
+  const reach = (s: { y: number; width: number; height: number }, shape: { sides: number[] }, y: number) => {
+    const n = Math.floor((y - s.y) / s.height * 48);
+    return n < 0 || n > 47 ? null : shape.sides[n] * s.width;
+  };
+  for (const jacket of [true, false]) {
+    const f = arrange(pieces, jacket);
+    const [j, s, t] = [f.spots.find((x) => x.id === 'jacket'), at(f, 'sweater'), at(f, 't' + 'ee')];
+    for (let y = s.y + 2.5; y < s.y + s.height; y += .5) {
+      const sweater = reach(s, SWEATER, y)!;
+      const over = j && reach(j, PUFFER, y);
+      if (over) expect(sweater, `sweater at ${y}`).toBeLessThanOrEqual(over + .6);
+      const tee = reach(t, TEE, y);
+      if (tee) expect(tee, `T-shirt at ${y}`).toBeLessThanOrEqual(sweater + .6);
+    }
+    // The hood rises above the collar, and the pants still meet the top.
+    if (j) expect(j.y).toBeLessThan(s.y - 4);
+    expect(at(f, 'Pants').y).toBeLessThan(s.y + s.height);
+    expect(at(f, 'Pants').height).toBeGreaterThan(s.height);
   }
 });

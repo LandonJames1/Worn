@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { arrange, hasJacket } from '../../shared/figure';
 import { loadThumb } from './api';
 import type { Item, Shown } from './api';
+import { likelyType } from './suggest';
 import { Thumb, mainPhoto, useNear } from './ui';
 
 // Where the garment is within its photo. The rest of a cutout is see-through, and the photo itself is never changed.
-type Outline = { across: number; down: number; x: number; y: number; width: number; height: number };
+type Outline = { across: number; down: number; x: number; y: number; width: number; height: number; sides?: number[] };
 const known = new Map<string, Promise<Outline>>();
 const LOOK = 240;
+const STEPS = 48;
 
 async function measure(photo: Shown): Promise<Outline> {
   const { color, mask } = await loadThumb(photo);
@@ -31,7 +33,15 @@ async function measure(photo: Shown): Promise<Outline> {
     const ends = (list: number[]) => [list.findIndex((n) => n > 1), list.findLastIndex((n) => n > 1) + 1];
     const [[left, right], [top, bottom]] = [ends(columns), ends(rows)];
     if (left < 0 || top < 0) return whole;
-    return { across, down, x: left / scale, y: top / scale, width: (right - left) / scale, height: (bottom - top) / scale };
+    // How far the garment reaches from its middle, step by step. This is what lets one follow the outline of another.
+    const reach = Array.from({ length: h }, (_, y) => {
+      let [first, last] = [0, w - 1];
+      while (first < w && data[(y * w + first) * 4 + 3] <= 60) first++;
+      while (last >= 0 && data[(y * w + last) * 4 + 3] <= 60) last--;
+      return first > last ? 0 : Math.max((left + right) / 2 - first, last + 1 - (left + right) / 2) / (right - left);
+    });
+    const sides = Array.from({ length: STEPS }, (_, i) => reach[Math.min(bottom - 1, Math.floor(top + (i + .5) / STEPS * (bottom - top)))]);
+    return { across, down, sides, x: left / scale, y: top / scale, width: (right - left) / scale, height: (bottom - top) / scale };
   } finally {
     canvas.width = canvas.height = 0;
     URL.revokeObjectURL(url);
@@ -62,7 +72,7 @@ export function Figure({ items, jacket = true }: { items: Item[]; jacket?: boole
     return () => { gone = true; };
   }, [near, key]);
   const ready = photos.every((p) => outlines.has(p.id));
-  const figure = ready ? arrange(items.map((i) => ({ id: i.id, type: i.type, shape: outlines.get(mainPhoto(i).id)! })), jacket) : null;
+  const figure = ready ? arrange(items.map((i) => ({ id: i.id, type: likelyType(i), shape: outlines.get(mainPhoto(i).id)! })), jacket) : null;
   return (
     <span className="figure" ref={box}>
       {figure?.spots.map((s) => {
@@ -77,7 +87,7 @@ export function Figure({ items, jacket = true }: { items: Item[]; jacket?: boole
 }
 
 export function JacketSwitch({ items, on, set }: { items: Item[]; on: boolean; set: (on: boolean) => void }) {
-  if (!hasJacket(items.map((i) => i.type))) return null;
+  if (!hasJacket(items.map(likelyType))) return null;
   return (
     <div className="switch jacket" role="group" aria-label="Jacket">
       <button aria-pressed={on} onClick={() => set(true)}>Jacket on</button>

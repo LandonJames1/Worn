@@ -11,6 +11,7 @@ import { fit } from './cutout';
 import { Figure, JacketSwitch } from './figure';
 import { TOUCH } from './keyboard';
 import { asWorn, find } from './outfits';
+import { suggestedFor } from './suggest';
 import { dates } from './trips';
 import { Icon, Tile, mainPhoto, message, title } from './ui';
 
@@ -181,7 +182,7 @@ function CardView({ card, closet, offline, save }: { card: Card; closet: Closet;
           <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={jacket} /></span>
           <div>
             <JacketSwitch items={items} on={jacket} set={setJacket} />
-            <ul>{items.map((i) => <li key={i.id}><a href={`#/item/${i.id}`}>{title(i)}</a></li>)}</ul>
+            <ul>{items.map((i) => <li key={i.id}><a href={`#/item/${i.id}`}>{i.type || !i.suggestion ? title(i) : `${title({ ...i, ...suggestedFor(i) })}?`}</a></li>)}</ul>
           </div>
         </div>
       ) : (

@@ -650,6 +650,28 @@ test('an outfit is shown as worn, with the jacket on or off', async ({ page, req
   await page.screenshot({ path: 'test-results/outfit-list.png' });
 });
 
+test('an outfit uses what Claude suggested for a piece that is not reviewed yet', async ({ page, request }) => {
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 2, 'cutout'));
+  await uploaded(page, 2);
+  const headers = { authorization: `Bearer ${token}` };
+  const load = async () => (await (await request.get(`${api}/items`, { headers })).json()).items as { id: string; type: string | null; suggestion: { type: string } | null }[];
+  await expect.poll(async () => (await load()).filter((i) => i.suggestion?.type === 'Shirt').length, { timeout: 20_000 }).toBe(2);
+  const [top, bottom] = await load();
+  await request.post(`${api}/items/details`, { headers, data: { itemIds: [bottom.id], set: { type: 'Pants' } } });
+  const outfit = crypto.randomUUID();
+  await request.post(`${api}/outfits/save`, { headers, data: { id: outfit, name: 'Half reviewed', itemIds: [bottom.id, top.id] } });
+  await page.reload();
+  await tab(page, 'Outfits').click();
+  await page.getByRole('button', { name: 'Half reviewed, 2 items' }).click();
+  const [shirt, pants] = [page.locator(`.worn [data-piece="${top.id}"]`), page.locator(`.worn [data-piece="${bottom.id}"]`)];
+  await expect(shirt.locator('img')).toBeVisible();
+  const [a, b] = [(await shirt.boundingBox())!, (await pants.boundingBox())!];
+  expect(Math.abs(a.x + a.width / 2 - b.x - b.width / 2)).toBeLessThan(3);
+  expect(b.y).toBeGreaterThan(a.y);
+  expect((await load()).find((i) => i.id === top.id)!.type).toBeNull();
+});
+
 test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
   await signIn(page);
   await pick(page).setInputFiles(await photos(page, 4));
