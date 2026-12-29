@@ -2,10 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 // Pinch to change how many items fit in a row, like the Photos app on iPhone.
 const KEY = `worn-columns:${import.meta.env.BASE_URL}`;
-export const COLUMNS = [2, 3, 4, 5, 6];
 const clamp = (n: number) => Math.min(6, Math.max(2, n));
-export const savedColumns = () => clamp(Number(localStorage.getItem(KEY)) || 4);
-export const saveColumns = (n: number) => localStorage.setItem(KEY, String(n));
+const savedColumns = () => clamp(Number(localStorage.getItem(KEY)) || 4);
+const saveColumns = (n: number) => localStorage.setItem(KEY, String(n));
 
 const tiles = () => [...document.querySelectorAll<HTMLElement>('main .tile[data-id]')];
 

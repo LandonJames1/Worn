@@ -1,12 +1,12 @@
-import { CHOICES, FIELDS, applies, groupOfType, splitColors } from '../../shared/lists';
-import type { Field, Group } from '../../shared/lists';
+import { CHOICES, FIELDS, GROUPS, applies, groupOfType, splitColors } from '../../shared/lists';
+import type { Field } from '../../shared/lists';
 import type { Item } from './api';
 
-export const FACETS = ['type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size'] as const;
+export const FACETS = ['group', 'type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size'] as const;
 export type Facet = (typeof FACETS)[number];
 export const CAN_MISS = FIELDS.filter((f) => f !== 'type' && f !== 'name');
-export type View = { text: string; group: Group | null; missing: Field[] } & Record<Facet, string[]>;
-export const EVERYTHING: View = { text: '', group: null, missing: [], type: [], fit: [], sleeves: [], color: [], pattern: [], brand: [], size: [] };
+export type View = { text: string; missing: Field[] } & Record<Facet, string[]>;
+export const EVERYTHING: View = { text: '', missing: [], group: [], type: [], fit: [], sleeves: [], color: [], pattern: [], brand: [], size: [] };
 
 export const groupOf = (item: Item) => groupOfType(item.type);
 
@@ -21,20 +21,23 @@ const searchable = (item: Item) => {
   return `${plain(words)} ${words.toLowerCase()} ${brand}`;
 };
 
-const valuesOf = (item: Item, f: Facet) => (f === 'color' ? splitColors(item.color) : item[f] ? [item[f]] : []);
+const valuesOf = (item: Item, f: Facet) => {
+  if (f === 'color') return splitColors(item.color);
+  const value = f === 'group' ? groupOf(item) : item[f];
+  return value ? [value] : [];
+};
 
 // Choices within one filter widen the result. Different filters narrow it.
 export function matches(item: Item, v: View) {
   const text = searchable(item);
   return plain(v.text).split(/\s+/).every((w) => text.includes(w))
-    && (!v.group || groupOf(item) === v.group)
     && FACETS.every((f) => !v[f].length || v[f].some((x) => valuesOf(item, f).some((y) => same(x, y))))
     && (!v.missing.length || v.missing.some((f) => !item[f] && applies(f, item.type)));
 }
 
 // The values worth offering for one filter, with how many items each would show.
 export function options(items: Item[], v: View, facet: Facet) {
-  const order = CHOICES[facet];
+  const order: readonly string[] | undefined = facet === 'group' ? Object.keys(GROUPS) : CHOICES[facet];
   const found: string[] = [];
   for (const x of [...items.flatMap((i) => valuesOf(i, facet)), ...v[facet]]) if (x && !found.some((y) => same(x, y))) found.push(x);
   found.sort((a, b) => (order ? order.indexOf(a) - order.indexOf(b) : a.localeCompare(b, undefined, { numeric: true })));
@@ -44,4 +47,4 @@ export const missingCount = (items: Item[], v: View, f: Field) => items.filter((
 
 export const flip = <T extends string>(list: T[], x: T) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
 export const filtersOn = (v: View) => FACETS.reduce((n, f) => n + v[f].length, v.missing.length);
-export const narrowed = (v: View) => !!v.text.trim() || !!v.group || filtersOn(v) > 0;
+export const narrowed = (v: View) => !!v.text.trim() || filtersOn(v) > 0;

@@ -45,9 +45,6 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .row.spaced { padding-top: 14px; }
 
 .found { padding: 0 16px; color: var(--soft); }
-.segments { display: flex; width: max-content; margin-top: 12px; background: var(--fill); }
-.segments button { width: 48px; font-weight: 600; color: var(--ink); }
-.segments [aria-pressed='true'] { background: var(--ink); color: var(--bg); }
 
 /* Switches between outfits and trips. */
 .switch { display: flex; margin: 0 16px 4px; background: var(--fill); }
@@ -55,9 +52,9 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .switch small { font-size: .85rem; font-weight: 400; opacity: .8; }
 .switch [aria-current] { background: var(--ink); color: var(--bg); }
 
-.banner { display: flex; align-items: center; justify-content: space-between; min-height: 52px; margin: 0 16px 8px; padding: 0 12px 0 16px; background: var(--ink); color: var(--bg); }
-.line { display: flex; align-items: center; justify-content: space-between; min-height: 52px; font: 400 1.5rem/1.1 var(--display); }
-.line span { display: flex; align-items: center; gap: 6px; }
+/* Sits between the page name and the count. The area that can be tapped is larger than it looks. */
+.todo { position: relative; align-self: center; margin-left: auto; min-height: 0; padding: 8px 12px; background: var(--ink); color: var(--bg); font: 600 min(.85rem, 16px)/1.2 var(--sans); letter-spacing: 0; white-space: nowrap; }
+.todo::before { content: ''; position: absolute; inset: -8px -4px; }
 .quick { display: flex; gap: 8px; padding: 0 16px 14px; }
 .quick button { flex: 1 1 0; min-width: 0; max-width: 50%; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: var(--fill); font-size: min(.85rem, 17px); font-weight: 600; }
 .options { display: grid; gap: 8px; padding-top: 8px; }
@@ -241,9 +238,38 @@ dialog::backdrop { background: #0009; }
 .ask .main { flex: none; width: 50px; padding: 0; }
 .city { display: flex; gap: 8px; }
 .city input { flex: 1; min-width: 0; min-height: 50px; margin: 0; }
+/* Settings */
+.settings h2 { padding: 32px 0 12px; }
+.sets { display: grid; gap: 2px; }
+.set { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 60px; padding: 8px 14px 8px 16px; background: var(--fill); text-align: left; }
+.set .icon { flex: none; }
+.set .icon:last-child { width: 18px; height: 18px; color: var(--soft); }
+.set .name { flex: 1 1 auto; font-weight: 600; }
+.set .name small { display: block; color: var(--soft); font-size: .85rem; font-weight: 400; }
+.set .value { flex: 0 1 auto; min-width: 0; color: var(--soft); text-align: right; overflow-wrap: anywhere; }
+.set .value + .icon { margin-left: -6px; }
+.meter { flex-wrap: wrap; row-gap: 4px; padding: 14px 16px; }
+.meter progress { flex-basis: 100%; margin: 4px 0 0; }
+.ready, .out { width: 100%; min-height: 54px; font-weight: 600; }
+.ready { margin-bottom: 10px; }
+.settings .job { margin: 0 0 10px; }
+.out { margin-top: 32px; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.version { padding-top: 14px; color: var(--soft); font-size: .85rem; text-align: center; }
+.sheet-body .now { margin: 0 0 12px; }
+
 /* My style */
 .about textarea, .sheet-body textarea { display: block; width: 100%; min-height: 110px; margin-top: 6px; padding: 12px; background: var(--fill); font-size: max(16px, 1rem); line-height: 1.4; resize: none; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
+/* Two numbers side by side, each with its unit inside the box. */
+.numbers { margin: 14px 0; font-weight: 500; }
+.numbers > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.numbers label { display: flex; align-items: center; margin: 0; padding-right: 10px; background: var(--fill); }
+.numbers label span { color: var(--soft); font-weight: 400; }
+.numbers input { flex: 1; min-width: 0; margin: 0; padding-right: 4px; background: none; }
+.numbers label:focus-within { outline: 3px solid var(--ink); outline-offset: 2px; }
+.numbers input:focus-visible { outline: 0; }
+.fields .numbers:nth-of-type(n+2), .fields .build { grid-column: 1 / -1; }
+.fields .numbers:nth-of-type(n+2) > div { gap: 10px; }
 .sheet-body .stage { height: 44dvh; aspect-ratio: auto; }
 .offer a.button { display: grid; place-items: center; min-width: 72px; padding: 0 12px; background: var(--bg); font-weight: 600; }
 .chat .offer button { padding: 0 12px; }

@@ -9,7 +9,7 @@ import { api, deleteForever } from './api';
 import type { Closet, Item } from './api';
 import { DetailsSheet, LABEL } from './details';
 import { CAN_MISS, EVERYTHING, FACETS, filtersOn, flip, groupOf, matches, missingCount, narrowed, options } from './filter';
-import type { View } from './filter';
+import type { Facet, View } from './filter';
 import { acceptSuggestions, inWords, suggestedFor, waitingForReview, withSuggestions } from './suggest';
 import type { Helper } from './suggest';
 import type { Target } from './upload';
@@ -167,6 +167,7 @@ export function ArchivePage(props: Shared) {
   );
 }
 
+const facetName = (f: Facet) => (f === 'group' ? 'Kind' : LABEL[f]);
 const missingLabel = (f: Field) => `No ${LABEL[f].toLowerCase()}`;
 
 function FilterSheet({ items, view, setView, close }: { items: Item[]; view: View; setView: (v: View) => void; close: () => void }) {
@@ -177,13 +178,13 @@ function FilterSheet({ items, view, setView, close }: { items: Item[]; view: Vie
   );
   return (
     <Sheet heading="Filter" close={close} foot={
-      <div className="pair"><button disabled={!filtersOn(view)} onClick={() => setView({ ...EVERYTHING, text: view.text, group: view.group })}>Clear</button>
+      <div className="pair"><button disabled={!filtersOn(view)} onClick={() => setView({ ...EVERYTHING, text: view.text })}>Clear</button>
         <button className="main" onClick={close}>Show {plural(n, 'item')}</button></div>
     }>
       {FACETS.map((f) => {
         const list = options(items, view, f);
         return list.length > 0 && (
-          <div key={f}><h3>{LABEL[f]}</h3><div className="choices" role="group" aria-label={LABEL[f]}>
+          <div key={f}><h3>{facetName(f)}</h3><div className="choices" role="group" aria-label={facetName(f)}>
             {list.map(({ value, count }) => choice(value, view[f].includes(value), count, () => setView({ ...view, [f]: flip(view[f], value) }),
               f === 'color' && <Swatch color={value} />))}
           </div></div>
@@ -224,12 +225,6 @@ export function Browser({ items, waiting = [], view, setView, bar, extra, picked
           {extra}
         </form>
       )}
-      <div className="chips" role="group" aria-label="Kind of clothing">
-        <button aria-pressed={!view.group} onClick={() => setView({ ...view, group: null })}>All</button>
-        {names.filter((g) => g === view.group || items.some((i) => groupOf(i) === g)).map((g) => (
-          <button key={g} aria-pressed={view.group === g} onClick={() => setView({ ...view, group: g })}>{g}</button>
-        ))}
-      </div>
       {on > 0 && (
         <div className="chips" role="group" aria-label="Filters in use">
           {FACETS.flatMap((f) => view[f].map((x) => chip(f === 'size' ? `Size ${x}` : f === 'pattern' && x === 'Other' ? 'Other pattern' : x, () => setView({ ...view, [f]: flip(view[f], x) }))))}
@@ -275,9 +270,8 @@ export function ClosetPage(props: Shared) {
   const picking = selecting && !offline && typed.length > 0;
   return (
     <>
-      <h1><span>Closet</span><small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
+      <h1 aria-label={`Closet, ${plural(typed.length, 'item')}`}><span>Closet</span>{waiting + adding > 0 && !picking && <a className="todo" href="#/review">{waiting || adding} to review</a>}<small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
       {props.panel}
-      {waiting + adding > 0 && !picking && <a className="banner" href="#/review"><span>{waiting ? <><b>{plural(waiting, 'new item')}</b> to review</> : <><b>{plural(adding, 'suggestion')}</b> to review</>}</span><Icon name="right" /></a>}
       {typed.length > 0 && (
         <Browser items={typed} waiting={picking ? [] : untyped} view={view} setView={setView} bar={picking && pick.head(() => setSelecting(false))} picked={picking ? pick.picked : undefined}
           extra={!offline && <button type="button" className="filter" onClick={() => setSelecting(true)}>Select</button>}

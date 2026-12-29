@@ -52,7 +52,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Only one photo and a type are required. Everything else can be blank.
 - New uploads have no type yet, so they wait in "Needs review" until I set one.
 - I can permanently delete a photo, an item, or several items at once. The app always asks first. Deleting an item's last photo deletes the item.
-- Design: Look 1's magazine style with Look 2's tools, meaning search and filter always visible and 2 to 6 items per row, starting at 4, changed by pinching like iPhone Photos. The same choice is in Settings. Prototypes are in `design/looks/`, rules in `design/README.md`.
+- Design: Look 1's magazine style with Look 2's tools, meaning search and filter always visible and 2 to 6 items per row, starting at 4, changed by pinching like iPhone Photos. It is not in Settings. Prototypes are in `design/looks/`, rules in `design/README.md`.
 - My photos are edited in Gemini first. They are large PNG cutouts with transparent backgrounds. The app must never crop or visibly edit a photo.
 - Do not add an image package. Shrink photos using only what is built into Safari.
 - No photo editing in the app for now. I need to be able to replace a photo while the original is kept.
@@ -61,6 +61,8 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Photo files: a normal photo is saved as a JPEG. A cutout is saved as its colors (JPEG) plus its shape (PNG), combined on the phone.
 - An item can have several colors, up to 6, the main one first. Claude suggests all the main colors it sees, up to 4.
 - Camo is a color. Claude answers it instead of the colors within the camouflage. There is no "Multicolor": the main colors are picked instead.
+- Tops, Layers, Bottoms, and so on are only in the Filter pop-up, under Kind, not in a row on the closet page.
+- Height is two boxes, feet and inches. Pants size is two boxes, waist and inseam. They are saved as text, such as "5 ft 10 in" and "32 waist, 30 inseam".
 - Search works on every detail, including brands. It also finds items still waiting for review, and uses what Claude suggested until something else is entered.
 - Fit and sleeves are separate from type, so a boxy short sleeve button-down is Shirt, Boxy, Short sleeve. Fit is for tops, layers, and bottoms, with different choices for bottoms. Sleeves are for tops. Both are optional and hidden where they do not apply.
 - Type, fit, sleeves, color, and pattern are picked from the lists in `shared/lists.ts`. Brand, size, and material are typed.
@@ -70,7 +72,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - No help text anywhere: no instructions, tips, or explanations on any screen. Only status, errors, and questions before deleting or restoring.
 - Pop-ups show at the top of the screen for 1.5 seconds, or 3 if they have Undo or a long message. The upload message clears itself after 3.
 - Nothing on a page touches the edges of the screen, least of all photos.
-- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from the closet when something is waiting. Archive is in Settings.
+- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from a small button between the closet's name and its count, when something is waiting. Archive is in Settings.
 - The bottom bar never rides up on top of the keyboard. It is hidden while typing.
 - An item's page title is its name, or a description such as "White T-shirt" if it has none. The name is not repeated in the details.
 - Item, outfit, and trip pages have one row of matching buttons. Every photo action is in one list under Photos.

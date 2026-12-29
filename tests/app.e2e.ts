@@ -133,7 +133,7 @@ test('add 10 photos, group with undo, set details for several, and reopen', asyn
   await expect(strip).toHaveCount(0);
 
   await openSettings(again);
-  await expect(again.getByText('Photo storage')).toBeVisible();
+  await expect(again.getByRole('progressbar', { name: 'Photos' })).toBeVisible();
   await again.getByRole('button', { name: 'Sign out' }).click();
   await expect(again.getByLabel('Password')).toBeVisible();
   const saved = () => again.evaluate(() => caches.keys().then((k) => k.filter((x) => x.startsWith('worn-photos'))));
@@ -158,6 +158,10 @@ for (const scheme of ['light', 'dark'] as const) {
     // Again from the network, with nothing saved on the phone.
     await page.evaluate(async () => { for (const k of await caches.keys()) if (k.startsWith('worn-photos')) await caches.delete(k); });
     await page.reload();
+    // The review button sits between the page's name and the count.
+    await tab(page, /Closet/).click();
+    await expect(page.getByRole('link', { name: 'to review' })).toBeVisible();
+    await page.screenshot({ path: 'test-results/todo.png' });
     await toReview(page);
     await looksRight('.tile .stage');
     await page.getByRole('link', { name: 'Look closer' }).click();
@@ -328,8 +332,8 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   await expect(tiles(page)).toHaveCount(3);
   await expect(page.getByText('Navy and white boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(3);
   await openSettings(page);
-  await expect(page.getByText('of $5 used this month')).toBeVisible();
-  await page.getByText('used this month').scrollIntoViewIfNeeded();
+  await expect(page.getByText(/^(Less than )?\$[\d.]+ of \$5$/)).toBeVisible();
+  await page.getByText(/^(Less than )?\$[\d.]+ of \$5$/).scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'test-results/suggest-settings.png' });
   expect(asked).toBe(before);
 });
@@ -383,6 +387,13 @@ test('search, filter, archive, and undo in the closet', async ({ page, request }
   await search.fill('blue');
   await expect(tiles(page)).toHaveCount(2);
   await expect(page.getByText('2 of 3 items')).toBeVisible();
+  await page.getByRole('button', { name: 'Filter' }).click();
+  // Tops, Bottoms, and so on are in here, and only here.
+  await page.getByRole('group', { name: 'Kind' }).getByRole('button', { name: 'Layers, 1 item' }).click();
+  await page.getByRole('button', { name: 'Show 1 item' }).click();
+  await expect(tiles(page)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Remove filter: Layers' }).click();
+  await expect(tiles(page)).toHaveCount(2);
   await page.getByRole('button', { name: 'Filter' }).click();
   await page.getByRole('button', { name: 'Coat, 1 item' }).click();
   await page.getByRole('button', { name: 'Show 1 item' }).click();
@@ -505,8 +516,14 @@ test('name an item and find it, with the bottom bar always in place and nothing 
   await page.reload();
   await expect(page.locator('.grid.cols5').first()).toBeVisible();
   await openSettings(page);
-  await page.getByRole('group', { name: 'Items per row' }).getByRole('button', { name: '2' }).click();
+  await expect(page.getByText('Items per row')).toHaveCount(0);
   await check();
+  await tab(page, 'Closet').click();
+  for (const cols of [4, 3, 2]) {
+    await pinch(100, 140);
+    await expect(page.locator(`.grid.cols${cols}`).first()).toBeVisible();
+    await page.waitForTimeout(280);
+  }
   await tab(page, 'Closet').click();
   await expect(page.locator('.tile img')).toHaveCount(4);
   await page.evaluate(() => scrollTo(0, 400));
@@ -535,7 +552,7 @@ test('the bottom bar steps aside while typing, on every page', async ({ page, re
   const bar = page.getByRole('navigation');
   await expect(bar.locator('a, button')).toHaveText(['Closet', 'Outfits', 'Add', 'Chat', 'Settings']);
   const place = await bar.boundingBox();
-  const fields: [string, string][] = [['#/', 'Search your closet'], ['#/chat', 'Message'], ['#/settings', 'City'], ['#/style', 'Height'], ['#/style', 'Preferences']];
+  const fields: [string, string][] = [['#/', 'Search your closet'], ['#/chat', 'Message'], ['#/style', 'Feet'], ['#/style', 'Weight'], ['#/style', 'Preferences']];
   for (const [hash, name] of fields) {
     await page.evaluate((h) => { location.hash = h; }, hash);
     const field = page.getByLabel(name, { exact: true });
@@ -553,7 +570,7 @@ test('the bottom bar steps aside while typing, on every page', async ({ page, re
     expect(await bar.boundingBox()).toEqual(place);
   }
   // Leaving a page while typing brings the bar back too. A checkbox or button never hides it.
-  await page.getByLabel('Height').focus();
+  await page.getByLabel('Feet').focus();
   await expect(bar).toBeHidden();
   await page.evaluate(() => { location.hash = '#/trips'; });
   await expect(bar).toBeVisible();
@@ -715,14 +732,17 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   // A city picked in Settings goes along with the next message, and stays after reopening.
   expect((sent[3] as unknown as { place: unknown }).place).toBeNull();
   await openSettings(page);
-  await page.getByLabel('City', { exact: true }).fill('Atlantis');
+  await expect(page.getByText('Outfit saved')).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/settings.png', fullPage: true });
+  await page.getByRole('button', { name: 'City Not set' }).click();
+  await page.getByRole('textbox', { name: 'City' }).fill('Atlantis');
   await page.getByRole('button', { name: 'Find' }).click();
   await expect(page.getByText('No city found')).toBeVisible();
-  await page.getByLabel('City', { exact: true }).fill('Springfield, IL');
+  await page.getByRole('textbox', { name: 'City' }).fill('Springfield, IL');
   await page.getByRole('button', { name: 'Find' }).click();
   await page.screenshot({ path: 'test-results/city.png', fullPage: true });
   await page.getByRole('button', { name: 'Springfield, Illinois' }).click();
-  await expect(page.getByRole('button', { name: 'Change' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'City Springfield' })).toBeVisible();
   await tab(page, 'Chat').click();
   await box.fill('What about tomorrow?');
   await page.getByRole('button', { name: 'Send' }).click();
@@ -747,7 +767,7 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   await expect(tiles(page)).toHaveCount(3);
   await openSettings(page);
   await page.reload();
-  await expect(page.getByText('Springfield, Illinois')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'City Springfield' })).toBeVisible();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByLabel('Password')).toBeVisible();
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('worn-city')))).toEqual([]);
@@ -807,11 +827,15 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
   await openSettings(page);
   await page.getByRole('link', { name: 'My style' }).click();
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
-  await page.getByLabel('Height').fill('5 ft 10');
+  await page.getByLabel('Feet').fill('5');
+  await page.getByLabel('Inches').fill('10');
   await page.getByLabel('Preferences').fill('Relaxed fits\n'.repeat(9));
   await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByLabel('Height')).toHaveValue('');
-  await page.getByLabel('Height').fill('5 ft 10');
+  await expect(page.getByLabel('Feet')).toHaveValue('');
+  await page.getByLabel('Feet').fill('5');
+  await page.getByLabel('Inches').fill('10');
+  // Letters are ignored, and one box can be filled without the other.
+  await page.getByLabel('Waist').pressSequentially('3x2');
   await page.getByLabel('Preferences').fill('Relaxed fits');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Saved')).toBeVisible();
@@ -835,7 +859,15 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Note saved')).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel('Height')).toHaveValue('5 ft 10');
+  await expect(page.getByLabel('Feet')).toHaveValue('5');
+  await expect(page.getByLabel('Inches')).toHaveValue('10');
+  await expect(page.getByLabel('Waist')).toHaveValue('32');
+  await expect(page.getByLabel('Inseam')).toHaveValue('');
+  await page.getByLabel('Inseam').fill('30');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  const { style } = await (await page.request.get(`${api}/items`, { headers: { authorization: `Bearer ${token}` } })).json();
+  expect([style.height, style.bottoms]).toEqual(['5 ft 10 in', '32 waist, 30 inseam']);
   await expect(page.getByRole('button', { name: 'The long coat' })).toBeVisible();
   await expect(page.locator('.tile img')).toHaveCount(4);
   await page.screenshot({ path: 'test-results/style.png', fullPage: true });

@@ -33,7 +33,7 @@ test('search', () => {
 test('filters widen within one kind and narrow across kinds', () => {
   expect(find({ color: ['White', 'Blue'] })).toEqual(['tee', 'oxford', 'jeans']);
   expect(find({ color: ['White', 'Blue'], brand: ['Gap'] })).toEqual(['tee', 'oxford']);
-  expect(find({ color: ['Blue'], group: 'Bottoms' })).toEqual(['jeans']);
+  expect(find({ color: ['Blue'], group: ['Bottoms'] })).toEqual(['jeans']);
   expect(find({ missing: ['size'] })).toEqual(['coat']);
   expect(find({ missing: ['size', 'pattern'], color: ['Blue'] })).toEqual(['jeans']);
 });

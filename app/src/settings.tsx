@@ -3,8 +3,8 @@ import type { Place } from '../../shared/weather';
 import { api, savePlace, savedPlace, signOut } from './api';
 import { clearJob, makeBackup, openBackup, restoreBackup, useJob } from './backup';
 import type { Shared } from './closet';
-import { COLUMNS, saveColumns, savedColumns } from './pinch';
-import { Icon, message, plural } from './ui';
+import { Icon, Sheet, message, plural } from './ui';
+import type { IconName } from './ui';
 
 declare const __VERSION__: string;
 const mb = (n: number) => (n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
@@ -29,34 +29,40 @@ async function save(file: File) {
   return true;
 }
 
-function City({ offline }: { offline: boolean }) {
-  const [place, setPlace] = useState(savedPlace);
+// Every row looks the same: what it is, what it is set to, and an arrow if it opens something.
+type RowProps = { icon: IconName; name: string; value?: string; note?: string; href?: string; run?: () => void; disabled?: boolean };
+function Row({ icon, name, value, note, href, run, disabled }: RowProps) {
+  const inside = <><Icon name={icon} /><span className="name">{name}{note && <small>{note}</small>}</span>{value !== undefined && <span className="value">{value}</span>}<Icon name="right" /></>;
+  return href ? <a className="set" href={href}>{inside}</a> : <button className="set" disabled={disabled} onClick={run}>{inside}</button>;
+}
+const Meter = ({ icon, name, value, part }: { icon: IconName; name: string; value: string; part: number }) => (
+  <div className="set meter"><Icon name={icon} /><span className="name">{name}</span><span className="value">{value}</span><progress value={Math.min(1, part)} max={1} aria-label={name} /></div>
+);
+
+function CitySheet({ place, pick, close, offline }: { place: Place | null; pick: (p: Place | null) => void; close: () => void; offline: boolean }) {
   const [found, setFound] = useState<Place[] | null>(null);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const pick = (p: Place | null) => { savePlace(p); setPlace(p); setFound(null); setTyped(''); setError(''); };
   return (
-    <>
-      <h2>City</h2>
-      {place ? <div className="offer"><p><b>{place.name}</b></p><button onClick={() => pick(null)}>Change</button></div> : (
-        <form className="city" onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError('');
-          setFound(null);
-          try { setFound((await api<{ places: Place[] }>('/places', { name: typed.trim() })).places); } catch (err) { setError(message(err)); }
-          setBusy(false);
-        }}>
-          <input value={typed} aria-label="City" placeholder="City" maxLength={80} autoComplete="off" autoCorrect="off" autoCapitalize="words" enterKeyHint="search" disabled={offline} onChange={(e) => setTyped(e.target.value)} />
-          <button className="main" disabled={busy || offline || typed.trim().length < 2}>{busy ? 'Finding…' : 'Find'}</button>
-        </form>
-      )}
+    <Sheet heading="City" close={close}>
+      {place && <div className="offer now"><p><b>{place.name}</b></p><button onClick={() => pick(null)}>Remove</button></div>}
+      <form className="city" onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        setFound(null);
+        try { setFound((await api<{ places: Place[] }>('/places', { name: typed.trim() })).places); } catch (err) { setError(message(err)); }
+        setBusy(false);
+      }}>
+        <input value={typed} aria-label="City" placeholder="City" maxLength={80} autoComplete="off" autoCorrect="off" autoCapitalize="words" enterKeyHint="search" disabled={offline} onChange={(e) => setTyped(e.target.value)} />
+        <button className="main" disabled={busy || offline || typed.trim().length < 2}>{busy ? 'Finding…' : 'Find'}</button>
+      </form>
       {error && <p role="alert">{error}</p>}
       {found && !found.length && <p role="status">No city found</p>}
       {!!found?.length && <div className="options" role="group" aria-label="Cities">{found.map((p) => <button key={p.name} onClick={() => pick(p)}>{p.name}</button>)}</div>}
       <a className="credit" href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo.com</a>
-    </>
+    </Sheet>
   );
 }
 
@@ -64,7 +70,8 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
   const job = useJob();
   const input = useRef<HTMLInputElement>(null);
   const [last, setLast] = useState(() => localStorage.getItem(LAST_KEY));
-  const [cols, setCols] = useState(savedColumns);
+  const [place, setPlace] = useState(savedPlace);
+  const [finding, setFinding] = useState(false);
   const archived = closet.items.filter((i) => i.archived).length;
   const busy = offline || adding || !!job?.running;
 
@@ -83,11 +90,13 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
   return (
     <>
       <h1><span>Settings</span></h1>
-      <div className="pad item">
-        <a className="line" href="#/style"><span>My style</span><span><Icon name="right" /></span></a>
-        <a className="line" href="#/archive"><span>Archive</span><span>{archived}<Icon name="right" /></span></a>
+      <div className="pad item settings">
+        <div className="sets">
+          <Row icon="user" name="My style" href="#/style" />
+          <Row icon="pin" name="City" value={place?.name.split(',')[0] ?? 'Not set'} run={() => setFinding(true)} />
+          <Row icon="archive" name="Archive" value={String(archived)} href="#/archive" />
+        </div>
         <h2>Backup</h2>
-        <p className="hint">{last ? `Last saved ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}.` : 'Never saved'}</p>
         {job && (
           <section className="progress job" aria-live="polite">
             {job.running && <><p><b>{job.kind === 'backup' ? 'Getting photos' : 'Restoring items'}: {job.done} of {job.total}</b></p><progress value={job.done} max={job.total || 1} /></>}
@@ -102,42 +111,32 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
             )}
           </section>
         )}
-        <div className="row spaced">
-          {job?.file
-            ? <button className="main wide" onClick={async () => {
-                if (!(await save(job.file!))) return;
-                const now = new Date().toISOString();
-                localStorage.setItem(LAST_KEY, now);
-                setLast(now);
-                clearJob();
-              }}>Save backup file</button>
-            : <button className="main wide" disabled={busy} onClick={() => void makeBackup()}>Make a backup</button>}
-          <button className="wide" disabled={busy} onClick={() => input.current?.click()}>Restore from a backup</button>
+        {job?.file && <button className="main ready" onClick={async () => {
+          if (!(await save(job.file!))) return;
+          const now = new Date().toISOString();
+          localStorage.setItem(LAST_KEY, now);
+          setLast(now);
+          clearJob();
+        }}>Save backup file</button>}
+        <div className="sets">
+          <Row icon="save" name="Make a backup" disabled={busy} run={() => void makeBackup()}
+            note={last ? `Last saved ${new Date(last).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}` : 'Never saved'} />
+          <Row icon="restore" name="Restore from a backup" disabled={busy} run={() => input.current?.click()} />
         </div>
         <input ref={input} type="file" accept=".zip,application/zip" aria-label="Backup file" hidden onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
           if (file) void choose(file);
         }} />
-        <City offline={offline} />
-        <h2>Items per row</h2>
-        <div className="segments" role="group" aria-label="Items per row">
-          {COLUMNS.map((n) => <button key={n} aria-pressed={cols === n} onClick={() => { setCols(n); saveColumns(n); }}>{n}</button>)}
+        <h2>Usage</h2>
+        <div className="sets">
+          {closet.ai && <Meter icon="chat" name="Claude this month" part={closet.ai.spent / closet.ai.limit} value={closet.ai.ready ? `${dollars(closet.ai.spent)} of $${closet.ai.limit}` : 'Not set up'} />}
+          <Meter icon="photos" name="Photos" part={closet.storage.used / closet.storage.limit} value={`${mb(closet.storage.used)} of ${mb(closet.storage.limit).replace('.00', '')}`} />
         </div>
-        <h2>Photo storage</h2>
-        <p>{mb(closet.storage.used)} of {mb(closet.storage.limit)} used</p>
-        {closet.ai && (
-          <>
-            <h2>Claude</h2>
-            <p>{closet.ai.ready
-              ? `${dollars(closet.ai.spent)} of $${closet.ai.limit} used this month`
-              : 'Not set up'}</p>
-          </>
-        )}
-        <h2>App</h2>
-        <p>Version: {__VERSION__}</p>
-        <div className="row spaced"><button disabled={!!job?.running} onClick={async () => { try { await signOut(); } catch (e) { say({ text: message(e) }); } }}>Sign out</button></div>
+        <button className="out" disabled={!!job?.running} onClick={async () => { try { await signOut(); } catch (e) { say({ text: message(e) }); } }}>Sign out</button>
+        <p className="version">Version {__VERSION__}</p>
       </div>
+      {finding && <CitySheet place={place} offline={offline} close={() => setFinding(false)} pick={(p) => { savePlace(p); setPlace(p); setFinding(false); }} />}
     </>
   );
 }
