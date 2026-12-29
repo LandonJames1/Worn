@@ -672,6 +672,15 @@ test('the chat stays in place after the keyboard closes, whatever the iPhone rep
   await page.locator('.said').last().click();
   await expect(box).not.toBeFocused();
   await settled();
+  // The bar is back at the very moment the keyboard starts to close, never after a gap.
+  await cover(screen, 0);
+  await box.click();
+  await cover(350, 0);
+  await page.waitForTimeout(800);
+  await expect(bar).toBeHidden();
+  const back = await box.evaluate((e) => { (e as HTMLElement).blur(); return Math.round(document.querySelector('nav')!.getBoundingClientRect().bottom); });
+  expect(back).toBe(screen);
+  await settled();
   // The page has nothing to scroll, so the iPhone cannot push it up or down.
   expect(await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight)).toBe(0);
   // Only the messages scroll.

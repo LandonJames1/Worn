@@ -34,7 +34,11 @@ export function watchKeyboard() {
     if (typing()) document.documentElement.classList.add('typing');
     soon(700);
   });
-  document.addEventListener('focusout', later);
+  document.addEventListener('focusout', () => {
+    // In the chat the bar is part of the page, so it can be back in place before the keyboard has slid away from over it.
+    if (document.querySelector('main > .talk')) document.documentElement.classList.remove('typing');
+    soon();
+  });
   // A field that disappears, such as when its page closes, does not always say that it lost focus.
   document.addEventListener('click', () => soon(typing() ? 700 : 350));
   addEventListener('hashchange', later);
