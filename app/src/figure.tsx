@@ -1,0 +1,87 @@
+import { useEffect, useState } from 'react';
+import { arrange, hasJacket } from '../../shared/figure';
+import { loadThumb } from './api';
+import type { Item, Shown } from './api';
+import { Thumb, mainPhoto, useNear } from './ui';
+
+// Where the garment is within its photo. The rest of a cutout is see-through, and the photo itself is never changed.
+type Outline = { across: number; down: number; x: number; y: number; width: number; height: number };
+const known = new Map<string, Promise<Outline>>();
+const LOOK = 240;
+
+async function measure(photo: Shown): Promise<Outline> {
+  const { color, mask } = await loadThumb(photo);
+  const url = URL.createObjectURL(mask ?? color);
+  const canvas = document.createElement('canvas');
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const [across, down] = [img.naturalWidth, img.naturalHeight];
+    const whole = { across, down, x: 0, y: 0, width: across, height: down };
+    if (!mask) return whole;
+    const scale = Math.min(1, LOOK / Math.max(across, down));
+    const [w, h] = [canvas.width, canvas.height] = [Math.max(1, Math.round(across * scale)), Math.max(1, Math.round(down * scale))];
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    ctx.drawImage(img, 0, 0, w, h);
+    const { data } = ctx.getImageData(0, 0, w, h);
+    const [columns, rows] = [new Array<number>(w).fill(0), new Array<number>(h).fill(0)];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 60) { columns[x]++; rows[y]++; }
+    // A single stray dot left over from editing does not count.
+    const ends = (list: number[]) => [list.findIndex((n) => n > 1), list.findLastIndex((n) => n > 1) + 1];
+    const [[left, right], [top, bottom]] = [ends(columns), ends(rows)];
+    if (left < 0 || top < 0) return whole;
+    return { across, down, x: left / scale, y: top / scale, width: (right - left) / scale, height: (bottom - top) / scale };
+  } finally {
+    canvas.width = canvas.height = 0;
+    URL.revokeObjectURL(url);
+  }
+}
+function outline(photo: Shown) {
+  let found = known.get(photo.id);
+  if (!found) {
+    found = measure(photo);
+    known.set(photo.id, found);
+    found.catch(() => known.delete(photo.id));
+  }
+  return found;
+}
+
+// The clothes of an outfit in one picture, as if worn.
+export function Figure({ items, jacket = true }: { items: Item[]; jacket?: boolean }) {
+  const [box, near] = useNear();
+  const [outlines, setOutlines] = useState<Map<string, Outline>>(new Map());
+  const photos = items.map(mainPhoto);
+  const key = photos.map((p) => p.id).join();
+  useEffect(() => {
+    if (!near) return;
+    let gone = false;
+    // A photo that cannot be loaded keeps its place, and says so there.
+    void Promise.all(photos.map(async (p) => [p.id, await outline(p).catch(() => ({ across: 3, down: 4, x: 0, y: 0, width: 3, height: 4 }))] as const))
+      .then((all) => { if (!gone) setOutlines(new Map(all)); });
+    return () => { gone = true; };
+  }, [near, key]);
+  const ready = photos.every((p) => outlines.has(p.id));
+  const figure = ready ? arrange(items.map((i) => ({ id: i.id, type: i.type, shape: outlines.get(mainPhoto(i).id)! })), jacket) : null;
+  return (
+    <span className="figure" ref={box}>
+      {figure?.spots.map((s) => {
+        const photo = mainPhoto(items.find((i) => i.id === s.id)!);
+        const o = outlines.get(photo.id)!;
+        const scale = s.width / o.width;
+        const [x, y] = [(n: number) => `${n / figure.width * 100}%`, (n: number) => `${n / figure.height * 100}%`];
+        return <span key={s.id} data-piece={s.id} style={{ left: x(s.x - o.x * scale), top: y(s.y - o.y * scale), width: x(o.across * scale), height: y(o.down * scale) }}><Thumb key={photo.id} photo={photo} /></span>;
+      })}
+    </span>
+  );
+}
+
+export function JacketSwitch({ items, on, set }: { items: Item[]; on: boolean; set: (on: boolean) => void }) {
+  if (!hasJacket(items.map((i) => i.type))) return null;
+  return (
+    <div className="switch jacket" role="group" aria-label="Jacket">
+      <button aria-pressed={on} onClick={() => set(true)}>Jacket on</button>
+      <button aria-pressed={!on} onClick={() => set(false)}>Jacket off</button>
+    </div>
+  );
+}

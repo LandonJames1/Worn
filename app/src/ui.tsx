@@ -41,10 +41,8 @@ function describe(item: Item) {
 export const title = (item: Item) => item.name || describe(item);
 export const mainPhoto = (item: Item) => item.photos.find((p) => p.id === item.mainPhotoId) ?? item.photos[0];
 
-// Shows a photo whole. A cutout sits directly on whatever is behind it.
-function Picture({ load, alt = '' }: { load: () => Promise<Part>; alt?: string }) {
-  const [view, setView] = useState<{ color: string; mask: string | null } | null>(null);
-  const [failed, setFailed] = useState(false);
+// True once something is on the screen or close to it, so long pages only load what is needed.
+export function useNear() {
   const [near, setNear] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -52,6 +50,14 @@ function Picture({ load, alt = '' }: { load: () => Promise<Part>; alt?: string }
     watch.observe(box.current!);
     return () => watch.disconnect();
   }, []);
+  return [box, near] as const;
+}
+
+// Shows a photo whole. A cutout sits directly on whatever is behind it.
+function Picture({ load, alt = '' }: { load: () => Promise<Part>; alt?: string }) {
+  const [view, setView] = useState<{ color: string; mask: string | null } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [box, near] = useNear();
   useEffect(() => {
     if (!near) return;
     let gone = false;

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outfit view samples</title>
+<meta name="claude:search" content="Sample layouts for a wardrobe app. Garment cutouts are stacked in the shape of a dressed person, with jacket on and jacket off shown two ways: one picture with a switch, or two pictures side by side. The viewer picks between sample outfits. Black, white, and gray magazine style.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#000);--ink:light-dark(#000,#fff);--soft:light-dark(#5d5c59,#b3b1ab);--stage:light-dark(#c3c2be,#55534f);--fill:light-dark(#ececea,#2a2927)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.35 'Avenir Next',system-ui,sans-serif;padding:20px 16px 40px;overflow-x:clip}
+main{max-width:900px;margin:auto}
+h1,h2{font-family:Didot,'Bodoni 72','Bodoni MT',serif;font-weight:400;line-height:1.1}
+h1{font-size:34px;margin-bottom:14px}h2{font-size:25px;margin-bottom:10px}
+.pick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:28px;background:var(--fill)}
+.sw{display:flex;margin-bottom:8px;background:var(--fill)}.sw button{flex:1}
+button{min-height:48px;padding:4px;border:0;border-radius:0;background:none;color:inherit;font-family:inherit;font-size:16px;font-weight:600;line-height:1.2;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.two{display:grid;gap:36px}@media(min-width:700px){.two{grid-template-columns:1fr 1fr;gap:28px}}
+.stage{position:relative;overflow:hidden;background:var(--stage);width:100%}
+.stage img{position:absolute;max-width:none}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+figcaption{padding-top:8px;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Outfit view</h1>
+<div class="pick" id="pick" role="group" aria-label="Outfit"></div>
+<div class="two">
+<section><h2>A. One picture, with a button</h2><div class="sw" id="sw" role="group" aria-label="Jacket"><button id="on">Jacket on</button><button id="off">Jacket off</button></div><div id="a"></div></section>
+<section><h2>B. Two pictures</h2><div class="pair"><figure><div id="b1"></div><figcaption>Jacket on</figcaption></figure><figure><div id="b2"></div><figcaption>Jacket off</figcaption></figure></div></section>
+</div>
+</main>
+<script>
+{
+// Where the garment is within its photo: left, top, width, height. The app would work this out from the cutout's shape.
+const BOX = {"blackblazer":[76,67,448,707],"blacktee":[44,90,512,602],"blacktrousers":[159,56,282,704],"bluejeans":[159,56,282,704],"boots":[84,210,443,446],"camelcoat":[76,67,448,707],"chinos":[159,56,282,704],"grayhoodie":[72,24,456,672],"grayshorts":[124,184,352,409],"loafers":[79,260,443,346],"navycrew":[72,90,456,606],"overshirt":[72,90,456,606],"oxford":[72,90,456,606],"sneakers":[79,260,443,346],"stripetee":[72,90,456,606],"whitetee":[44,90,512,602]};
+// Real-life size by type, in inches. Shoes are sized by width, everything else by length.
+const LONG = { tee: 28, shirt: 30, sweater: 28, hoodie: 31, jacket: 30, blazer: 31, coat: 38, pants: 41, shorts: 21, shoes: 13 };
+const LAYER = { shoes: 0, shorts: 1, pants: 1, tee: 2, shirt: 3, sweater: 4, hoodie: 5, jacket: 6, blazer: 6, coat: 7 };
+const outer = (t) => LAYER[t] >= 6;
+const OUTFITS = [
+  ['Work', [['blackblazer', 'blazer'], ['oxford', 'shirt'], ['chinos', 'pants'], ['loafers', 'shoes']]],
+  ['Winter', [['camelcoat', 'coat'], ['navycrew', 'sweater'], ['bluejeans', 'pants'], ['boots', 'shoes']]],
+  ['Weekend', [['overshirt', 'jacket'], ['whitetee', 'tee'], ['blacktrousers', 'pants'], ['sneakers', 'shoes']]],
+  ['Summer', [['overshirt', 'jacket'], ['stripetee', 'tee'], ['grayshorts', 'shorts'], ['sneakers', 'shoes']]],
+];
+const TALL = 80;
+const size = ([n, t]) => LONG[t] / BOX[n][t === 'shoes' ? 2 : 3];
+const across = (p) => BOX[p[0]][2] * size(p);
+function draw(pieces, on, wide) {
+  const worn = pieces.filter(([, t]) => on || !outer(t)).sort((a, b) => LAYER[a[1]] - LAYER[b[1]]);
+  const legs = worn.find(([, t]) => LAYER[t] === 1);
+  const waist = 23;
+  const ankle = waist + LONG.pants - (legs?.[1] === 'shorts' ? 14 : 0);
+  // A jacket is always a little wider than what is under it, so sleeves do not stick out.
+  const under = Math.max(...worn.filter(([, t]) => LAYER[t] > 1 && !outer(t)).map(across));
+  return `<div class="stage" style="aspect-ratio:${wide}/${TALL}">` + worn.map(([n, t]) => {
+    const [x, y, w, h] = BOX[n];
+    const k = size([n, t]) * (outer(t) ? Math.min(1.25, Math.max(1, under * 1.1 / across([n, t]))) : 1);
+    const top = 3 + (t === 'shoes' ? ankle - 3 : LAYER[t] === 1 ? waist : t === 'hoodie' ? -3 : outer(t) ? .6 : 0);
+    const left = wide / 2 - (x + w / 2) * k;
+    return `<img alt="" src="../looks/img/${n}.webp" style="left:${left / wide * 100}%;top:${(top - y * k) / TALL * 100}%;width:${600 * k / wide * 100}%">`;
+  }).join('') + '</div>';
+}
+const $ = (id) => document.getElementById(id);
+let at = 0, on = true;
+function show() {
+  $('pick').innerHTML = OUTFITS.map(([n], i) => `<button data-i="${i}" aria-pressed="${i === at}">${n}</button>`).join('');
+  $('on').setAttribute('aria-pressed', on); $('off').setAttribute('aria-pressed', !on);
+  const p = OUTFITS[at][1];
+  $('a').innerHTML = draw(p, on, 60);
+  $('b1').innerHTML = draw(p, true, 40); $('b2').innerHTML = draw(p, false, 40);
+}
+$('pick').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { at = +b.dataset.i; show(); $('pick').children[at].focus(); } });
+$('on').addEventListener('click', () => { on = true; show(); });
+$('off').addEventListener('click', () => { on = false; show(); });
+show();
+}
+</script>
+</body>
+</html>

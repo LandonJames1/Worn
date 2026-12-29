@@ -50,7 +50,8 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .switch { display: flex; margin: 0 16px 4px; background: var(--fill); }
 .switch a { flex: 1; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; }
 .switch small { font-size: .85rem; font-weight: 400; opacity: .8; }
-.switch [aria-current] { background: var(--ink); color: var(--bg); }
+.switch button { flex: 1; min-height: 48px; font-weight: 600; }
+.switch [aria-current], .switch [aria-pressed='true'] { background: var(--ink); color: var(--bg); }
 
 /* The review button is exactly as tall as the count next to it, and both stand on the same line as the page name.
    Its text is cut off from the line height around it, which is what puts its bottom edge on that line. */
@@ -65,9 +66,14 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .quick button { flex: 1 1 0; min-width: 0; max-width: 50%; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: var(--fill); font-size: min(.85rem, 17px); font-weight: 600; }
 .options { display: grid; gap: 8px; padding-top: 8px; }
 .options button { min-height: 52px; padding: 0 16px; background: var(--fill); text-align: left; font-weight: 600; }
-.collage { position: absolute; inset: 8px; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 4px; }
-.collage > span { position: relative; min-height: 0; }
-.collage .more { display: grid; place-items: center; font-weight: 600; }
+.figure { position: absolute; inset: 0; }
+.figure > span { position: absolute; }
+.worn { padding: 4px 16px 20px; }
+/* The whole outfit fits on the screen at once. */
+.worn .stage { width: min(100%, 40dvh); margin: auto; }
+.switch.jacket { margin: 0 0 8px; }
+.dressing { display: grid; grid-template-columns: 38% 1fr; align-items: start; padding: 8px 0 6px 16px; }
+.dressing .strip { padding-top: 0; }
 .chosen .stage { flex-basis: 52px; width: 52px; }
 .chosen { padding-bottom: 6px; }
 .cards { display: grid; gap: 8px; padding: 4px 16px 12px; }
@@ -236,6 +242,11 @@ dialog::backdrop { background: #0009; }
 .look h2 { font: 400 1.75rem/1.1 var(--display); letter-spacing: -.01em; }
 .look p { padding: 6px 0 12px; color: var(--soft); }
 .look .grid { padding: 0; }
+.suggested { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding-bottom: 12px; }
+.suggested ul { padding: 0; list-style: none; }
+.suggested a { display: flex; align-items: center; min-height: 44px; padding: 6px 0; line-height: 1.25; font-weight: 500; }
+.suggested .jacket { flex-direction: column; }
+.suggested .jacket button { flex: none; min-height: 44px; }
 .look h3 { padding: 16px 0 8px; font-size: 1rem; font-weight: 600; }
 .caption .price { display: block; color: var(--ink); font-weight: 600; }
 .look a .caption b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

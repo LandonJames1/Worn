@@ -604,6 +604,52 @@ test('the bottom bar steps aside while typing, on every page', async ({ page, re
   await page.screenshot({ path: 'test-results/closet.png' });
 });
 
+test('an outfit is shown as worn, with the jacket on or off', async ({ page, request }) => {
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 4, 'cutout'));
+  await uploaded(page, 4);
+  await details(request, [{ type: 'T-shirt' }, { type: 'Jeans' }, { type: 'Coat' }, { type: 'Shoes' }]);
+  await page.goto('');
+  await page.reload();
+  await tab(page, 'Outfits').click();
+  await page.getByRole('link', { name: 'New outfit' }).click();
+  // The picture grows as pieces are picked.
+  for (const [n, type] of ['Shoes', 'Coat', 'Jeans', 'T-shirt'].entries()) {
+    await page.getByRole('button', { name: `${type}, 1 photo`, exact: true }).click();
+    await expect(page.locator('.dressing .figure img')).toHaveCount(n + 1);
+  }
+  await page.screenshot({ path: 'test-results/dressing.png' });
+  await page.getByRole('button', { name: 'Save (4)' }).click();
+  const { items } = await (await request.get(`${api}/items`, { headers: { authorization: `Bearer ${token}` } })).json();
+  const id = (type: string) => items.find((i: { type: string }) => i.type === type).id;
+  const piece = (type: string) => page.locator(`.worn [data-piece="${id(type)}"]`);
+  // The cutouts are a plain block in the middle of an empty photo. Its place on the screen follows from the photo's.
+  const seen = async (type: string) => { const b = (await piece(type).boundingBox())!; return { x: b.x + b.width * .25, w: b.width / 2, y: b.y + b.height * .2, h: b.height * .6 }; };
+  await expect(page.locator('.worn .figure img')).toHaveCount(4);
+  const [tee, jeans, coat, shoes] = [await seen('T-shirt'), await seen('Jeans'), await seen('Coat'), await seen('Shoes')];
+  expect(jeans.y).toBeGreaterThan(tee.y);
+  expect(jeans.y).toBeLessThan(coat.y + coat.h);
+  expect(shoes.y).toBeGreaterThan(jeans.y + jeans.h / 2);
+  expect(coat.w).toBeGreaterThan(tee.w);
+  const stage = (await page.locator('.worn .stage').boundingBox())!;
+  expect(stage.y + stage.height).toBeLessThanOrEqual((await page.getByRole('navigation').boundingBox())!.y);
+  for (const p of [tee, jeans, coat, shoes]) {
+    expect(Math.abs(p.x + p.w / 2 - stage.x - stage.width / 2)).toBeLessThan(3);
+    expect(p.y).toBeGreaterThan(stage.y);
+    expect(p.y + p.h).toBeLessThan(stage.y + stage.height);
+  }
+  await page.screenshot({ path: 'test-results/worn.png' });
+  await page.getByRole('button', { name: 'Jacket off' }).click();
+  await expect(page.locator('.worn .figure img')).toHaveCount(3);
+  await expect(piece('Coat')).toHaveCount(0);
+  expect((await seen('Jeans')).y).toBeCloseTo(jeans.y, 0);
+  // Every piece can still be opened below.
+  await expect(tiles(page)).toHaveCount(4);
+  await tab(page, 'Outfits').click();
+  await expect(page.locator('.tile .figure img')).toHaveCount(4);
+  await page.screenshot({ path: 'test-results/outfit-list.png' });
+});
+
 test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
   await signIn(page);
   await pick(page).setInputFiles(await photos(page, 4));
@@ -699,7 +745,8 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   await tab(page, 'Chat').click();
   await expect(page.getByText('You said: What goes with my jeans?')).toBeVisible({ timeout: 25_000 });
   const look = page.getByRole('region', { name: 'Easy Weekend' });
-  await expect(look.locator('.tile img')).toHaveCount(2);
+  await expect(look.locator('.figure img')).toHaveCount(2);
+  await expect(look.getByRole('listitem')).toHaveCount(2);
   await page.screenshot({ path: 'test-results/chat.png' });
 
   // Claude gets one sheet with every piece whole on gray, and a number above each.
@@ -881,7 +928,8 @@ test('plan a trip in the chat, save it, and add to it', async ({ browser, reques
   await expect(end.getByRole('button', { name: 'Hat, 1 photo' })).toBeVisible();
   // One button saves everything.
   await expect(page.getByRole('button', { name: 'Save outfit' })).toHaveCount(0);
-  await expect(page.locator('.look .tile img')).toHaveCount(3);
+  await expect(page.locator('.look .tile img')).toHaveCount(1);
+  await expect(page.locator('.look .figure img')).toHaveCount(2);
   await page.screenshot({ path: 'test-results/chat-trip.png', fullPage: true });
   // If saving fails halfway, trying again finishes it without copies.
   await page.route('**/trips/save', (r) => r.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, json: { error: 'No luck' } }), { times: 1 });

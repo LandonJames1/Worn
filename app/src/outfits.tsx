@@ -7,6 +7,7 @@ import type { Closet, Item } from './api';
 import { Browser, inCloset } from './closet';
 import type { Shared } from './closet';
 import { EVERYTHING, flip, groupOf } from './filter';
+import { Figure, JacketSwitch } from './figure';
 import { QuickRow, Thumb, Tile, mainPhoto, message, plural, title } from './ui';
 
 export const find = (closet: Closet, ids: string[]) => ids.map((id) => closet.items.find((i) => i.id === id)).filter((i): i is Item => !!i);
@@ -22,16 +23,11 @@ export function outfitName(outfit: Outfit, closet: Closet) {
 
 export function OutfitCard({ outfit, closet, picking, picked, onClick }: { outfit: Outfit; closet: Closet; picking?: boolean; picked?: boolean; onClick: () => void }) {
   const items = asWorn(find(closet, outfit.itemIds));
-  const most = items.length > 9 ? 8 : 9;
-  const across = items.length < 3 ? 1 : items.length < 7 ? 2 : 3;
   const name = outfitName(outfit, closet);
   return (
     <button className="tile" aria-pressed={picking ? !!picked : undefined} aria-label={`${name}, ${plural(items.length, 'item')}`} onClick={onClick}>
       <span className="stage">
-        <span className="collage" style={{ gridTemplateColumns: `repeat(${across}, 1fr)` }}>
-          {items.slice(0, most).map((i) => <span key={i.id}><Thumb key={mainPhoto(i).id} photo={mainPhoto(i)} /></span>)}
-          {items.length > most && <span className="more">+{items.length - most}</span>}
-        </span>
+        <Figure items={items} />
         {picking && <span className="tick"><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg></span>}
       </span>
       <span className="caption"><b>{name}</b><span>{plural(items.length, 'item')}</span></span>
@@ -40,8 +36,8 @@ export function OutfitCard({ outfit, closet, picking, picked, onClick }: { outfi
 }
 
 // Choosing clothes for an outfit or a trip.
-export function Chooser({ heading, closet, start, least = 0, header, save, cancel, say }: {
-  heading: string; closet: Closet; start: string[]; least?: number; header?: ReactNode; save: (ids: string[]) => Promise<void>; cancel: string; say: Shared['say'];
+export function Chooser({ heading, closet, start, least = 0, header, worn, save, cancel, say }: {
+  heading: string; closet: Closet; start: string[]; least?: number; header?: ReactNode; worn?: boolean; save: (ids: string[]) => Promise<void>; cancel: string; say: Shared['say'];
 }) {
   const [ids, setIds] = useState(start);
   const [view, setView] = useState(EVERYTHING);
@@ -53,8 +49,11 @@ export function Chooser({ heading, closet, start, least = 0, header, save, cance
       <h1 className="mid"><span>{heading}</span></h1>
       {header}
       {chosen.length > 0 && (
+        <div className={worn ? 'dressing' : undefined}>
+        {worn && <span className="stage"><Figure items={asWorn(chosen)} /></span>}
         <div className="strip chosen" role="group" aria-label="Chosen">
           {chosen.map((i) => <button key={i.id} className="stage" aria-label={`Remove ${title(i)}`} onClick={() => setIds(flip(ids, i.id))}><Thumb key={mainPhoto(i).id} photo={mainPhoto(i)} /></button>)}
+        </div>
         </div>
       )}
       {choices.length
@@ -99,7 +98,7 @@ export function OutfitEditor({ outfit, ...props }: Shared & { outfit?: Outfit })
   const [name, setName] = useState(outfit?.name ?? '');
   const [id] = useState(() => outfit?.id ?? crypto.randomUUID());
   return (
-    <Chooser heading={outfit ? 'Edit outfit' : 'New outfit'} closet={props.closet} start={outfit?.itemIds ?? []} least={1} say={props.say}
+    <Chooser heading={outfit ? 'Edit outfit' : 'New outfit'} closet={props.closet} start={outfit?.itemIds ?? []} least={1} worn say={props.say}
       cancel={outfit ? `#/outfit/${outfit.id}` : '#/outfits'}
       header={<label className="pad">Name<input value={name} maxLength={TEXT_LIMIT} autoComplete="off" autoCapitalize="sentences" onChange={(e) => setName(e.target.value)} /></label>}
       save={async (itemIds) => {
@@ -114,6 +113,7 @@ export function OutfitEditor({ outfit, ...props }: Shared & { outfit?: Outfit })
 export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { outfit: Outfit }) {
   const [busy, setBusy] = useState(false);
   const items = asWorn(find(closet, outfit.itemIds));
+  const [jacket, setJacket] = useState(true);
   const trips = closet.trips.filter((t) => t.outfitIds.includes(outfit.id)).length;
   return (
     <>
@@ -130,6 +130,12 @@ export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { 
           } catch (e) { say({ text: message(e) }); setBusy(false); }
         } },
       ]} />}
+      {items.length > 0 && (
+        <div className="worn">
+          <JacketSwitch items={items} on={jacket} set={setJacket} />
+          <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={jacket} /></span>
+        </div>
+      )}
       <div className="grid cols2">
         {items.map((i) => <Tile key={i.id} item={i} onClick={() => { location.hash = `#/item/${i.id}`; }} />)}
       </div>

@@ -8,10 +8,11 @@ import { api, loadThumb, savedPlace } from './api';
 import type { Closet, Shown } from './api';
 import type { Shared } from './closet';
 import { fit } from './cutout';
+import { Figure, JacketSwitch } from './figure';
 import { TOUCH } from './keyboard';
 import { asWorn, find } from './outfits';
 import { dates } from './trips';
-import { Icon, Tile, mainPhoto, message } from './ui';
+import { Icon, Tile, mainPhoto, message, title } from './ui';
 
 type Cell = { across: number; width: number; height: number; label: (i: number) => string };
 const LABEL = 28;
@@ -166,6 +167,7 @@ export type Chat = ReturnType<typeof useChat>;
 
 function CardView({ card, closet, offline, save }: { card: Card; closet: Closet; offline: boolean; save?: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
+  const [jacket, setJacket] = useState(true);
   const found = find(closet, card.itemIds);
   const items = card.kind === 'outfit' ? asWorn(found) : found;
   if (!items.length) return null;
@@ -174,9 +176,19 @@ function CardView({ card, closet, offline, save }: { card: Card; closet: Closet;
     <section className="look" aria-label={card.name}>
       <h2>{card.name}</h2>
       {card.note && <p>{card.note}</p>}
-      <div className="grid cols3">
-        {items.map((i) => <Tile key={i.id} item={i} onClick={() => { location.hash = `#/item/${i.id}`; }} />)}
-      </div>
+      {card.kind === 'outfit' ? (
+        <div className="suggested">
+          <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={jacket} /></span>
+          <div>
+            <JacketSwitch items={items} on={jacket} set={setJacket} />
+            <ul>{items.map((i) => <li key={i.id}><a href={`#/item/${i.id}`}>{title(i)}</a></li>)}</ul>
+          </div>
+        </div>
+      ) : (
+        <div className="grid cols3">
+          {items.map((i) => <Tile key={i.id} item={i} onClick={() => { location.hash = `#/item/${i.id}`; }} />)}
+        </div>
+      )}
       {save && card.kind === 'outfit' && (kept
         ? <a className="button" href={`#/outfit/${card.savedId}`}>Open saved outfit</a>
         : <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? 'Saving…' : 'Save outfit'}</button>)}

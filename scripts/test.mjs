@@ -13,7 +13,7 @@ const env = {
 };
 const parts = {
   types: ['tsc', '--noEmit'],
-  search: ['vitest', 'run', '--root', '.', 'tests/filter.test.ts', 'tests/zip.test.ts', 'tests/plans.test.ts', 'tests/shop.test.ts'],
+  search: ['vitest', 'run', '--root', '.', 'tests/filter.test.ts', 'tests/zip.test.ts', 'tests/plans.test.ts', 'tests/shop.test.ts', 'tests/figure.test.ts'],
   api: ['vitest', 'run', '--root', '.', 'tests/api.test.ts'],
   build: ['vite', 'build', '--logLevel', 'warn'],
   phone: ['playwright', 'test', 'app.e2e.ts', ...process.argv.slice(3)],
