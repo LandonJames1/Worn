@@ -3,10 +3,16 @@ export const fakeWeather: typeof fetch = async (input) => {
   const url = new URL(String(input));
   const q = url.searchParams;
   if (url.pathname.endsWith('/search')) {
-    const all = [['Springfield', 'Illinois', 'United States', 39.8], ['Springfield', 'Missouri', 'United States', 37.2], ['Springfield', 'Illinois', 'United States', 40], ['Paris', 'Île-de-France', 'France', 48.9]] as const;
+    const all = [['Springfield', 'Illinois', 'United States', 39.8], ['Springfield', 'Missouri', 'United States', 37.2], ['Springfield', 'Illinois', 'United States', 40], ['Paris', 'Île-de-France', 'France', 48.9], ['Rome', 'Lazio', 'Italy', 41.9]] as const;
     if (q.get('name') === 'Broken') return new Response('{}', { status: 500 });
     const results = all.filter(([name]) => name === q.get('name')).map(([name, admin1, country, latitude]) => ({ name, admin1, country, latitude, longitude: 10 }));
     return Response.json(results.length ? { results } : {});
+  }
+  // Past years: dry and mild, with rain on the last day of each.
+  if (url.hostname.startsWith('archive')) {
+    const days = (Date.parse(q.get('end_date')!) - Date.parse(q.get('start_date')!)) / 86_400_000 + 1;
+    const list = (value: number, last = value) => Array.from({ length: days }, (_, i) => (i === days - 1 ? last : value));
+    return Response.json({ daily: { temperature_2m_max: list(70, 75), temperature_2m_min: list(50), precipitation_sum: list(0, 0.5), snowfall_sum: list(0) } });
   }
   // A place at latitude 1 has no working forecast.
   if (q.get('latitude') === '1') return new Response('{}', { status: 500 });

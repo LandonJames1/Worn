@@ -235,3 +235,6 @@ dialog::backdrop { background: #0009; }
 .city { display: flex; gap: 8px; }
 .city input { flex: 1; min-width: 0; min-height: 50px; margin: 0; }
 .credit { display: inline-flex; align-items: center; color: var(--soft); font-size: .85rem; text-decoration: underline; text-underline-offset: 3px; }
+.look h2.gap { padding-bottom: 12px; }
+.chat .trip { font: 400 2.6rem/1.02 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.trip span { display: block; padding-top: 6px; color: var(--soft); font: 400 1rem/1.35 var(--sans); letter-spacing: 0; }

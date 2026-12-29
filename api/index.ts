@@ -8,7 +8,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { FIELDS, SUGGESTED, TEXT_LIMIT, TYPES, allowed, choicesFor, sayColors, suits } from '../shared/lists';
 import type { Field, Suggestion } from '../shared/lists';
 import { MONTHLY_LIMIT_DOLLARS, NOTHING, VERSION, claudeReady, explain, suggestDetails } from './claude';
-import type { PhotoKind } from './claude';
+import type { PhotoKind, Usage } from './claude';
 import { chat } from './chat';
 import { MOST_CHARS, MOST_SHEETS, PER_SHEET } from '../shared/chat';
 import type { ChatMessage } from '../shared/chat';
@@ -745,7 +745,10 @@ function readChat(v: unknown): ChatMessage[] | null {
     const cards = (m.cards as Record<string, unknown>[]).map((k) => ({
       kind: k?.kind === 'outfit' ? 'outfit' as const : 'items' as const, name: text(k?.name).slice(0, 80), note: text(k?.note).slice(0, 1000), itemIds: idList(k?.itemIds, 1000) ?? [],
     }));
-    return { role: 'assistant', text: said, cards };
+    const t = m.trip as Record<string, unknown> | null | undefined;
+    const day = (d: unknown) => (typeof d === 'string' && isDay(d) ? d : null);
+    const trip = t ? { tripId: isUuid(t.tripId) ? t.tripId : null, destination: text(t.destination).slice(0, 80), startDate: day(t.startDate), endDate: day(t.endDate), itemIds: idList(t.itemIds, 1000) ?? [] } : null;
+    return { role: 'assistant', text: said, cards, trip };
   });
   return read.every((m) => m !== null) ? read : null;
 }
@@ -788,7 +791,7 @@ app.post('/chat', async (c) => {
     || !sheets.every((s) => typeof s === 'string' && s.length <= MAX_ASK_CHARS && /^\/9j\/[\w+/]*=*$/.test(s))) return fail(c, 400, 'That message could not be sent');
   if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
   if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Chat is paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
-  const [{ rows }, guesses, { outfits }, weather] = await Promise.all([
+  const [{ rows }, guesses, { outfits, trips }, weather] = await Promise.all([
     pool.query(`select id, ${FIELDS.join(', ')} from items where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [itemIds]),
     suggestions(), plans(), weatherAt(place),
   ]);
@@ -800,9 +803,9 @@ app.post('/chat', async (c) => {
 
   const ask = async () => {
     try {
-      const { answer, refused, usage } = await chat({ itemIds, sheets, messages, today: body.today as string, weather, known, outfits });
-      await pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
-        ['chat', usage.model, usage.input, usage.output, usage.dollars]);
+      const paid = (u: Usage) => pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
+        ['chat', u.model, u.input, u.output, u.dollars]);
+      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, outfits, trips });
       const spent = await spentThisMonth();
       return answer ? { ...answer, spent } : { error: refused ? 'Claude would not answer that. Try asking another way.' : 'Claude did not finish its answer. Try again.', spent };
     } catch (e) {

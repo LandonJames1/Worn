@@ -12,7 +12,7 @@ import { Icon, QuickRow, Sheet, Thumb, mainPhoto, message, plural, title } from 
 
 const day = (d: string) => new Date(`${d}T12:00`);
 const today = () => new Date().toLocaleDateString('en-CA');
-export function dates({ startDate: a, endDate: b }: Trip) {
+export function dates({ startDate: a, endDate: b }: Pick<Trip, 'startDate' | 'endDate'>) {
   const f = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   if (a && b) return a === b ? f.format(day(a)) : f.formatRange(day(a), day(b));
   return a ? `From ${f.format(day(a))}` : b ? `Until ${f.format(day(b))}` : 'No dates yet';

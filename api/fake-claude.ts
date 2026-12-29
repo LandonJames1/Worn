@@ -13,28 +13,40 @@ type Block = { type: string; text?: string; cache_control?: object };
 async function fakeChat(body: { model: string; messages: { role: string; content: string | Block[] }[] }) {
   const first = body.messages[0].content as Block[];
   const last = body.messages.at(-1)!.content as Block[];
-  const said = last.at(-1)!.text!;
+  const usage = { input_tokens: 100, cache_creation_input_tokens: 1000, cache_read_input_tokens: 10000, output_tokens: 200 };
+  // "fake:trip Rome Italy 2027-05-03 2027-05-09" looks up the weather there first, as Claude would.
+  const looked = last[0]?.type === 'tool_result' ? (last[0] as Block & { content: string }).content : '';
+  const said = (body.messages.findLast((m) => m.role === 'user' && (m.content as Block[]).at(-1)!.type === 'text')!.content as Block[]).at(-1)!.text!;
   const asked = said.match(/fake:(\w+)/)?.[1] ?? '';
   if (errors[asked]) {
     const [status, type, message] = errors[asked];
     return json(status, { type: 'error', error: { type, message } });
   }
   if (asked === 'slow') await new Promise((r) => setTimeout(r, 12_000));
+  const [, city, region, start, end] = said.match(/fake:(?:trip|loop) (\S+) (\S+) (\S+) (\S+)/) ?? [];
+  if ((asked === 'trip' && !looked) || asked === 'loop') {
+    return json(200, {
+      id: 'msg_fake', type: 'message', role: 'assistant', model: body.model, stop_reason: 'tool_use', stop_sequence: null, usage,
+      content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'tool_use', id: 'toolu_1', name: 'weather', input: { city, region, start, end } }],
+    });
+  }
+  const saved = last.at(-2)?.text?.match(/(\d+)\. Rome,/)?.[1] ?? (body.messages.at(-3)?.content as Block[] | undefined)?.at(-2)?.text?.match(/(\d+)\. Rome,/)?.[1];
   const turns = body.messages.map((m) => m.role[0]).join('');
   const pieces = first[0].text!.split('\n').slice(1);
   const answer = {
-    reply: asked === 'echo' ? JSON.stringify({ turns, pieces, sheets: first.filter((b) => b.type === 'image').length, cached: first.findIndex((b) => b.cache_control), now: last.at(-2)!.text, before: body.messages.at(-2)?.content }) : `You said: ${said}`,
+    reply: asked === 'echo' ? JSON.stringify({ turns, pieces, sheets: first.filter((b) => b.type === 'image').length, cached: first.findIndex((b) => b.cache_control), now: last.at(-2)!.text, before: body.messages.at(-2)?.content }) : looked || `You said: ${said}`,
     cards: [
       { kind: 'outfit', name: 'Easy Weekend', items: [2, 1, 1, 999, 0], note: 'The colors sit well together.' },
       { kind: 'items', name: 'Nearly The Same', items: [1], note: 'These do the same job.' },
       { kind: 'items', name: 'Not Real', items: [999], note: 'Made up.' },
-    ],
+    ].filter((c) => !looked || c.kind === 'outfit'),
+    trip: looked ? { saved: saved ? Number(saved) : null, destination: city, start, end, extras: [3, 1, 999] } : null,
   };
   return json(200, {
     id: 'msg_fake', type: 'message', role: 'assistant', model: body.model,
     content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: asked === 'broken' ? '{"reply":' : JSON.stringify(answer) }],
     stop_reason: asked === 'refusal' ? 'refusal' : asked === 'schema' ? 'schema_enforcement_failed' : 'end_turn', stop_sequence: null,
-    usage: { input_tokens: 100, cache_creation_input_tokens: 1000, cache_read_input_tokens: 10000, output_tokens: 200 },
+    usage,
   });
 }
 

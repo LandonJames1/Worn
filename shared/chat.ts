@@ -1,6 +1,10 @@
 // An outfit can be saved with one tap. "items" just shows some clothes, such as five shirts that are nearly the same.
 export type ChatCard = { kind: 'outfit' | 'items'; name: string; note: string; itemIds: string[] };
-export type ChatMessage = { role: 'user'; text: string } | { role: 'assistant'; text: string; cards: ChatCard[] };
+// A planned trip. Its outfits are the outfit cards of the same answer. itemIds are extra pieces to bring.
+// tripId is set when this adds to a trip that is already saved.
+export type ChatTrip = { tripId: string | null; destination: string; startDate: string | null; endDate: string | null; itemIds: string[] };
+export type ChatAnswer = { text: string; cards: ChatCard[]; trip: ChatTrip | null };
+export type ChatMessage = { role: 'user'; text: string } | ({ role: 'assistant' } & ChatAnswer);
 
 // The phone draws the closet as numbered sheets, so Claude can see every piece for the price of a few photos.
 export const SHEET = { across: 5, down: 4 };

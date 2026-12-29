@@ -701,6 +701,51 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('worn-city')))).toEqual([]);
 });
 
+test('plan a trip in the chat, save it, and add to it', async ({ browser, request }) => {
+  // The service worker would answer before the made-up error below could.
+  const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 3, 'cutout'));
+  await uploaded(page, 3);
+  await details(request, [{ type: 'T-shirt', color: 'White' }, { type: 'Jeans', color: 'Blue' }, { type: 'Hat' }]);
+  await page.goto('');
+  await page.reload();
+  await expect(tiles(page)).toHaveCount(3);
+  await tab(page, 'Chat').click();
+  const say = async (text: string) => { await page.getByLabel('Message', { exact: true }).fill(text); await page.getByRole('button', { name: 'Send' }).click(); };
+  await say('fake:trip Rome Italy 2027-05-03 2027-05-09');
+  const end = page.getByRole('region', { name: 'Trip to Rome' });
+  await expect(page.getByRole('heading', { name: /Rome.*May 3.*9, 2027/ })).toBeVisible();
+  await expect(end.getByRole('button', { name: 'Hat, 1 photo' })).toBeVisible();
+  // One button saves everything.
+  await expect(page.getByRole('button', { name: 'Save outfit' })).toHaveCount(0);
+  await expect(page.locator('.look .tile img')).toHaveCount(3);
+  await page.screenshot({ path: 'test-results/chat-trip.png', fullPage: true });
+  // If saving fails halfway, trying again finishes it without copies.
+  await page.route('**/trips/save', (r) => r.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, json: { error: 'No luck' } }), { times: 1 });
+  await end.getByRole('button', { name: 'Save trip' }).click();
+  await expect(page.getByText('No luck')).toBeVisible();
+  await end.getByRole('button', { name: 'Save trip' }).click();
+  await end.getByRole('link', { name: 'Open saved trip' }).click();
+  await expect(page.getByRole('heading', { name: 'Rome' })).toBeVisible();
+  await expect(page.getByText(/May 3.*9, 2027/)).toBeVisible();
+  await expect(page.getByRole('checkbox')).toHaveCount(3);
+  await page.getByRole('checkbox', { name: 'Hat' }).check();
+  await expect(page.getByText('1 of 3')).toBeVisible();
+  await page.waitForTimeout(700);
+
+  // Planning more for the same trip adds to it. Nothing in it is lost, and what is packed stays packed.
+  await tab(page, 'Chat').click();
+  await say('fake:trip Rome Italy 2027-05-03 2027-05-09');
+  await page.getByRole('button', { name: 'Add to saved trip' }).click();
+  await expect(page.getByText('Added to trip')).toBeVisible();
+  const { trips, outfits } = await (await request.get(`${api}/items`, { headers: { authorization: `Bearer ${token}` } })).json();
+  expect(trips).toHaveLength(1);
+  expect(outfits).toHaveLength(2);
+  expect(trips[0].outfitIds).toHaveLength(2);
+  expect([trips[0].itemIds.length, trips[0].packedIds.length]).toEqual([1, 1]);
+});
+
 test('the closet opens without a connection, view only', async ({ request, baseURL }, info) => {
   // Simulated private browsing, the default here, forgets saved photos on reload. A normal profile does not.
   const open = () => webkit.launchPersistentContext(info.outputPath('profile'), { ...devices['iPhone 15'], baseURL });

@@ -463,6 +463,51 @@ My saved outfits:`);
   expect((await call('/delete', { itemIds: [a, b, c] })).status).toBe(200);
 }, 60_000);
 
+test('chat plans a trip around the weather there, and only suggests it', async () => {
+  type Answer = { text: string; cards: { kind: string; itemIds: string[] }[]; trip: object | null; spent: number; error?: string };
+  const [a, b, c] = await Promise.all([upload(), upload(), upload()].map(async (p) => (await itemOf(await p)).id));
+  const base = { itemIds: [a, b, c], sheets: [Buffer.from(jpeg).toString('base64')], today: '2026-12-28' };
+  const send = async (messages: object[]) => (await (await call('/chat', { ...base, messages })).json()) as Answer;
+  const ask = (text: string) => send([{ role: 'user', text }]);
+  const spent = async () => (await (await call('/items')).json() as { ai: { spent: number } }).ai.spent;
+  const plans = async () => { const { trips, outfits } = await (await call('/items')).json() as { trips: object[]; outfits: object[] }; return { trips, outfits }; };
+  const before = await plans();
+  const start = await spent();
+
+  // Too far off to forecast, so it goes by past years. Pieces already in an outfit are not listed again as extras.
+  const plan = await ask('fake:trip Paris France 2027-05-03 2027-05-09');
+  expect(plan.text).toContain('Paris, Île-de-France, France, in Fahrenheit:');
+  expect(plan.text).toContain('2027-05-03 to 2027-05-09, too far off to forecast. Typical, from the last 3 years: highs around 71 (70 to 75), lows around 50 (50 to 50), rain or snow on 14% of days');
+  expect(plan.trip).toEqual({ tripId: null, destination: 'Paris', startDate: '2027-05-03', endDate: '2027-05-09', itemIds: [c] });
+  expect(plan.cards).toMatchObject([{ kind: 'outfit', itemIds: [b, a] }]);
+  // Both turns are paid for.
+  expect(plan.spent - start).toBeCloseTo(0.0057 * 2, 6);
+  // Partly within the forecast. The right Springfield is chosen by its state.
+  const mixed = await ask('fake:trip Springfield Missouri 2026-12-29 2027-01-02');
+  expect(mixed.text).toMatch(/^Springfield, Missouri, in Fahrenheit:\nTuesday 2026-12-29: snow showers.*\n2026-12-30 to 2027-01-02, too far off/);
+  expect((await ask('fake:trip Atlantis Nowhere 2027-05-03 2027-05-09')).text).toContain('No place called Atlantis');
+  expect((await ask('fake:trip Broken Nowhere 2027-05-03 2027-05-09')).text).toContain('could not be looked up');
+  const wrong = await ask('fake:trip Paris France 2027-05-09 2027-05-03');
+  expect(wrong.text).toContain('Give a city');
+  expect(wrong.trip).toMatchObject({ startDate: null, endDate: null });
+  // It never looks things up without end.
+  const from = await spent();
+  const loop = await ask('fake:loop Paris France 2027-05-03 2027-05-09');
+  expect(loop.error).toContain('did not finish');
+  expect(await spent() - from).toBeCloseTo(0.0057 * 5, 6);
+  expect((await plans())).toEqual(before);
+
+  // A plan for a saved trip points at it, and keeps its own name and dates. Later answers know the earlier plan.
+  const id = crypto.randomUUID();
+  await call('/trips/save', { id, destination: 'Rome', startDate: '2027-06-01', endDate: '2027-06-05', outfitIds: [], itemIds: [] });
+  const more = await ask('fake:trip Paris France 2027-05-03 2027-05-09');
+  expect(more.trip).toMatchObject({ tripId: id, destination: 'Rome', startDate: '2027-06-01', endDate: '2027-06-05' });
+  const echo = JSON.parse((await send([{ role: 'user', text: 'plan' }, { role: 'assistant', text: more.text, cards: more.cards, trip: more.trip }, { role: 'user', text: 'fake:echo' }])).text);
+  expect(JSON.parse(echo.before).trip).toEqual({ saved: Number(echo.now.match(/(\d+)\. Rome,/)[1]), destination: 'Rome', start: '2027-06-01', end: '2027-06-05', extras: [3] });
+  await call('/trips/delete', { id });
+  await call('/delete', { itemIds: [a, b, c] });
+}, 60_000);
+
 test('finding a city', async () => {
   const find = async (name: unknown) => { const r = await call('/places', { name }); return [r.status, ((await r.json()) as { places?: { name: string }[] }).places?.map((p) => p.name)]; };
   const both = ['Springfield, Illinois', 'Springfield, Missouri'];

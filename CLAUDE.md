@@ -18,7 +18,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Claude, Step B (chat), approved 2026-12-28, in three parts. Stop after each one for the owner to test:
   1. Chat, closet advice (what is missing, what there is too much of), and outfits: built 2026-12-28, waiting for the owner to test. Tested only with made-up answers, so real answers and their cost are not checked yet.
   2. Weather: built 2026-12-28, waiting for the owner to test. They could not test part 1 yet and said to continue. The owner picks their city in Settings, and each chat message then includes the 16-day forecast from Open-Meteo.
-  3. Trips planned by Claude, which fill in the existing packing list: not started.
+  3. Trips planned by Claude: built 2026-12-28, waiting for the owner to test. The plan is outfits plus extra pieces, saved with one button, and the existing packing list follows from it.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -188,6 +188,8 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Chat: the phone draws every piece that is not archived on numbered sheets, 20 to a sheet, from the thumbnails it already has, and sends them with each message. The server adds the details and saved outfits, and drops any piece Claude names that is not in the closet. The sheets are reused by Claude at a lower price for 5 minutes, so the first message of a chat costs the most. Nothing about a chat is stored except its cost.
 - An iPhone may give up on a request that is silent for a minute, so `/chat` sends spaces while Claude thinks. This means its errors arrive as `error` in a normal answer.
 - Weather: Open-Meteo is free for personal use, needs no key, and asks for a link next to its data, which is in Settings. The server asks it, so it is only ever sent a city. The city is kept on the phone and removed when signing out. If the forecast fails, the chat still works.
+- Claude can look up the weather for any city and dates while it answers, up to 4 times per message. Days within about two weeks get the forecast. Later days get what those dates were like in the last three years, from Open-Meteo's past weather. Each lookup adds a turn, which costs extra.
+- Saving a trip plan for a trip that is already saved only adds to it. Its name, dates, and packed items stay.
 - An app update waits while a chat is open, because it would end the chat.
 - Colors share one text field, as "Navy, White". Items from before 2026-12-28 with one color needed no change.
 - A filled-in detail is only offered something that adds to it: more colors that include the current ones, or a label's exact fabric or brand. Items already in the closet are listed under Suggestions in Review only if Claude was asked after their last change.
