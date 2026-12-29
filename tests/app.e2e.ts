@@ -565,7 +565,7 @@ test('the bottom bar steps aside while typing, on every page', async ({ page, re
   const bar = page.getByRole('navigation');
   await expect(bar.locator('a, button')).toHaveText(['Closet', 'Outfits', 'Add', 'Chat', 'Settings']);
   const place = await bar.boundingBox();
-  const fields: [string, string][] = [['#/', 'Search your closet'], ['#/chat', 'Message'], ['#/style', 'Feet'], ['#/style', 'Weight'], ['#/style', 'Preferences']];
+  const fields: [string, string][] = [['#/', 'Search your closet'], ['#/chat', 'Message'], ['#/style', 'Feet'], ['#/style', 'Build'], ['#/style', 'Preferences']];
   for (const [hash, name] of fields) {
     await page.evaluate((h) => { location.hash = h; }, hash);
     const field = page.getByLabel(name, { exact: true });
@@ -849,6 +849,18 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
   await page.getByLabel('Inches').fill('10');
   // Letters are ignored, and one box can be filled without the other.
   await page.getByLabel('Waist').pressSequentially('3x2');
+  // Each box opens the right keyboard and only takes what makes sense in it.
+  const boxes: [string, string, string, string][] = [['Weight', 'numeric', '16a5.', '165'], ['Shoe size', 'decimal', '10.55', '10.5'], ['Inches', 'decimal', '99', '9'], ['Inseam', 'numeric', '3000', '30']];
+  for (const [name, keyboard, typed, taken] of boxes) {
+    const box = page.getByRole('textbox', { name, exact: true });
+    await expect(box).toHaveAttribute('inputmode', keyboard);
+    await box.fill('');
+    await box.pressSequentially(typed);
+    await expect(box).toHaveValue(taken);
+  }
+  await page.getByLabel('Inches').fill('10');
+  await page.getByLabel('Inseam').fill('');
+  await page.getByLabel('Top size').selectOption('L');
   await page.getByLabel('Preferences').fill('Relaxed fits');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Saved')).toBeVisible();
@@ -875,12 +887,18 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
   await expect(page.getByLabel('Feet')).toHaveValue('5');
   await expect(page.getByLabel('Inches')).toHaveValue('10');
   await expect(page.getByLabel('Waist')).toHaveValue('32');
+  await expect(page.getByLabel('Top size')).toHaveValue('L');
   await expect(page.getByLabel('Inseam')).toHaveValue('');
   await page.getByLabel('Inseam').fill('30');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Saved')).toBeVisible();
   const { style } = await (await page.request.get(`${api}/items`, { headers: { authorization: `Bearer ${token}` } })).json();
-  expect([style.height, style.bottoms]).toEqual(['5 ft 10 in', '32 waist, 30 inseam']);
+  expect([style.height, style.bottoms, style.weight, style.shoes, style.tops]).toEqual(['5 ft 10 in', '32 waist, 30 inseam', '165 lb', '10.5', 'L']);
+  // Weight typed before it had a unit is still shown, and is not marked as changed.
+  await page.request.post(`${api}/style`, { headers: { authorization: `Bearer ${token}` }, data: { weight: '170' } });
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Weight' })).toHaveValue('170');
+  await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'The long coat' })).toBeVisible();
   await expect(page.locator('.tile img')).toHaveCount(4);
   await page.screenshot({ path: 'test-results/style.png', fullPage: true });

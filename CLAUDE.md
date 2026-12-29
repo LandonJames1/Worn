@@ -62,6 +62,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - An item can have several colors, up to 6, the main one first. Claude suggests all the main colors it sees, up to 4.
 - Camo is a color. Claude answers it instead of the colors within the camouflage. There is no "Multicolor": the main colors are picked instead.
 - Tops, Layers, Bottoms, and so on are only in the Filter pop-up, under Kind, not in a row on the closet page.
+- Each box in My style opens the right keyboard. Weight, height, pants, and shoes only take numbers. Top size is picked from a list. Build and preferences are free text.
 - Height is two boxes, feet and inches. Pants size is two boxes, waist and inseam. They are saved as text, such as "5 ft 10 in" and "32 waist, 30 inseam".
 - Search works on every detail, including brands. It also finds items still waiting for review, and uses what Claude suggested until something else is entered.
 - Fit and sleeves are separate from type, so a boxy short sleeve button-down is Shirt, Boxy, Short sleeve. Fit is for tops, layers, and bottoms, with different choices for bottoms. Sleeves are for tops. Both are optional and hidden where they do not apply.

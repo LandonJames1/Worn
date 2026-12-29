@@ -7,21 +7,28 @@ import type { Look } from './api';
 import type { Shared } from './closet';
 import { Full, Sheet, Thumb, message } from './ui';
 
-// Height and pants size are two numbers each. They are saved as words, such as "5 ft 10 in" and "32 waist, 30 inseam".
-type Unit = { unit: string; name: string; most: number };
-const HEIGHT: [Unit, Unit] = [{ unit: 'ft', name: 'Feet', most: 1 }, { unit: 'in', name: 'Inches', most: 4 }];
-const PANTS: [Unit, Unit] = [{ unit: 'waist', name: 'Waist', most: 4 }, { unit: 'inseam', name: 'Inseam', most: 4 }];
-function Numbers({ name, units, between, value, change, disabled }: { name: string; units: [Unit, Unit]; between: string; value: string; change: (v: string) => void; disabled: boolean }) {
-  const parts = units.map((u) => value.match(new RegExp(`([\\d.]+) ${u.unit}`))?.[1] ?? '');
+// Sizes that are numbers open the number keyboard. They are saved as words, such as "5 ft 10 in" and "32 waist, 30 inseam".
+// half: allows a decimal, such as shoe size 10.5.
+type Unit = { unit: string; name: string; most: number; half?: boolean };
+const HEIGHT: Unit[] = [{ unit: 'ft', name: 'Feet', most: 8 }, { unit: 'in', name: 'Inches', most: 11.9, half: true }];
+const WEIGHT: Unit[] = [{ unit: 'lb', name: 'Weight', most: 999 }];
+const PANTS: Unit[] = [{ unit: 'waist', name: 'Waist', most: 99 }, { unit: 'inseam', name: 'Inseam', most: 99 }];
+const SHOES: Unit[] = [{ unit: '', name: 'Shoe size', most: 60, half: true }];
+const TOP_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL'];
+function Numbers({ name, units, between = '', value, change, disabled }: { name: string; units: Unit[]; between?: string; value: string; change: (v: string) => void; disabled: boolean }) {
+  // A single number is also read without its unit, as it was typed before there was one.
+  const parts = units.map((u) => value.match(new RegExp(units.length > 1 ? `([\\d.]+) ${u.unit}` : '[\\d.]+'))?.at(-1) ?? '');
   return (
-    <div className="numbers" role="group" aria-label={name}>
+    <div className={`numbers${units.length > 1 ? '' : ' one'}`} role="group" aria-label={name}>
       <span>{name}</span>
       <div>{units.map((u, i) => (
-        <label key={u.unit}><input value={parts[i]} inputMode="decimal" aria-label={u.name} maxLength={u.most} disabled={disabled} autoComplete="off"
+        <label key={u.unit}><input value={parts[i]} inputMode={u.half ? 'decimal' : 'numeric'} aria-label={u.name} disabled={disabled} autoComplete="off"
           onChange={(e) => {
-            const typed = e.target.value.replace(',', '.').replace(/[^\d.]/g, '');
-            change(units.map((x, n) => { const v = n === i ? typed : parts[n]; return v && `${v} ${x.unit}`; }).filter(Boolean).join(between));
-          }} /><span>{u.unit}</span></label>
+            const typed = e.target.value.replace(',', '.').replace(u.half ? /[^\d.]/g : /\D/g, '');
+            // Anything that cannot be a real size is not taken.
+            if (typed && (Number(typed) > u.most || !/^\d+(\.\d?)?$/.test(typed))) return;
+            change(units.map((x, n) => { const v = n === i ? typed : parts[n]; return v && `${v} ${x.unit}`.trim(); }).filter(Boolean).join(between));
+          }} />{u.unit && <span>{u.unit}</span>}</label>
       ))}</div>
     </div>
   );
@@ -61,9 +68,6 @@ export function StylePage({ closet, update, reload, say, offline, panel, adding,
   const value = (f: keyof Style) => draft[f] ?? saved[f] ?? '';
   const changed = STYLE.filter((f) => f in draft && value(f).trim() !== (saved[f] ?? ''));
   const type = (f: keyof Style, v: string) => setDraft((d) => ({ ...d, [f]: v }));
-  const text = (f: 'weight' | 'tops' | 'shoes' | 'build') => (
-    <label className={f}>{ABOUT_NAMES[f]}<input value={value(f)} maxLength={TEXT_LIMIT} disabled={offline} autoComplete="off" onChange={(e) => type(f, e.target.value)} /></label>
-  );
   const preferences = value('preferences');
   useLayoutEffect(() => {
     // Measuring makes the page shorter for a moment, which must not move it.
@@ -81,9 +85,16 @@ export function StylePage({ closet, update, reload, say, offline, panel, adding,
       <div className="pad item about">
         <div className="fields">
           <Numbers name={ABOUT_NAMES.height} units={HEIGHT} between=" " value={value('height')} change={(v) => type('height', v)} disabled={offline} />
-          {text('weight')}
+          <Numbers name={ABOUT_NAMES.weight} units={WEIGHT} value={value('weight')} change={(v) => type('weight', v)} disabled={offline} />
           <Numbers name={ABOUT_NAMES.bottoms} units={PANTS} between=", " value={value('bottoms')} change={(v) => type('bottoms', v)} disabled={offline} />
-          {text('tops')}{text('shoes')}{text('build')}
+          <label>{ABOUT_NAMES.tops}
+            <select value={value('tops')} disabled={offline} onChange={(e) => type('tops', e.target.value)}>
+              <option value="" />
+              {[...TOP_SIZES, ...(value('tops') && !TOP_SIZES.includes(value('tops')) ? [value('tops')] : [])].map((t) => <option key={t}>{t}</option>)}
+            </select>
+          </label>
+          <Numbers name={ABOUT_NAMES.shoes} units={SHOES} value={value('shoes')} change={(v) => type('shoes', v)} disabled={offline} />
+          <label className="build">{ABOUT_NAMES.build}<input value={value('build')} maxLength={TEXT_LIMIT} disabled={offline} autoComplete="off" autoCapitalize="sentences" onChange={(e) => type('build', e.target.value)} /></label>
         </div>
         <label>Preferences<textarea ref={box} rows={5} value={preferences} maxLength={MOST_PREFERENCES} disabled={offline} onChange={(e) => type('preferences', e.target.value)} /></label>
       </div>

@@ -266,7 +266,7 @@ dialog::backdrop { background: #0009; }
 /* My style */
 .about textarea, .sheet-body textarea { display: block; width: 100%; min-height: 110px; margin-top: 6px; padding: 12px; background: var(--fill); font-size: max(16px, 1rem); line-height: 1.4; resize: none; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
-/* Two numbers side by side, each with its unit inside the box. */
+/* Numbers side by side, each with its unit inside the box. */
 .numbers { margin: 14px 0; font-weight: 500; }
 .numbers > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
 .numbers label { display: flex; align-items: center; margin: 0; padding-right: 10px; background: var(--fill); }
@@ -274,8 +274,10 @@ dialog::backdrop { background: #0009; }
 .numbers input { flex: 1; min-width: 0; margin: 0; padding-right: 4px; background: none; }
 .numbers label:focus-within { outline: 3px solid var(--ink); outline-offset: 2px; }
 .numbers input:focus-visible { outline: 0; }
-.fields .numbers:nth-of-type(n+2), .fields .build { grid-column: 1 / -1; }
-.fields .numbers:nth-of-type(n+2) > div { gap: 10px; }
+.numbers.one > div { grid-template-columns: 1fr; }
+.fields .numbers:not(.one):nth-of-type(n+2), .fields .build { grid-column: 1 / -1; }
+.fields .numbers:not(.one):nth-of-type(n+2) > div { gap: 10px; }
+select { display: block; width: 100%; min-height: 48px; margin-top: 6px; padding: 0 12px; border: 0; border-radius: 0; background: var(--fill); color: inherit; font: inherit; font-size: max(16px, 1rem); -webkit-appearance: none; appearance: none; }
 .sheet-body .stage { height: 44dvh; aspect-ratio: auto; }
 .offer a.button { display: grid; place-items: center; min-width: 72px; padding: 0 12px; background: var(--bg); font-weight: 600; }
 .chat .offer button { padding: 0 12px; }
