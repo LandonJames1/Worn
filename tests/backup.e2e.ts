@@ -55,7 +55,6 @@ async function open(page: Page, base: string) {
   await page.getByLabel('Email').fill(process.env.WORN_EMAIL!);
   await page.getByLabel('Password').fill(process.env.WORN_PASSWORD!);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('navigation').getByRole('link', { name: /Closet/ }).click();
   await page.getByRole('link', { name: 'Settings' }).click();
 }
 
@@ -109,7 +108,6 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   await (await chooser).setFiles({ name: 'new.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from(pictures[0], 'base64'), Buffer.from('new')]) });
   await expect(page.getByText('Photo replaced')).toBeVisible({ timeout: 20_000 });
 
-  await page.getByRole('navigation').getByRole('link', { name: /Closet/ }).click();
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Make a backup' }).click();
   await expect(page.getByText('Backup ready: 6 items, 11 photos')).toBeVisible({ timeout: 40_000 });

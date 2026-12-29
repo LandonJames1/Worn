@@ -49,6 +49,12 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .segments button { width: 48px; font-weight: 600; color: var(--ink); }
 .segments [aria-pressed='true'] { background: var(--ink); color: var(--bg); }
 
+/* Switches between outfits and trips. */
+.switch { display: flex; margin: 0 16px 4px; background: var(--fill); }
+.switch a { flex: 1; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; }
+.switch small { font-size: .85rem; font-weight: 400; opacity: .8; }
+.switch [aria-current] { background: var(--ink); color: var(--bg); }
+
 .banner { display: flex; align-items: center; justify-content: space-between; min-height: 52px; margin: 0 16px 8px; padding: 0 12px 0 16px; background: var(--ink); color: var(--bg); }
 .line { display: flex; align-items: center; justify-content: space-between; min-height: 52px; font: 400 1.5rem/1.1 var(--display); }
 .line span { display: flex; align-items: center; gap: 6px; }
@@ -141,7 +147,8 @@ nav > * { position: relative; flex: 1 1 0; max-width: 130px; min-height: 50px; d
 nav [aria-current], nav button { color: var(--ink); font-weight: 700; }
 nav [aria-current] .icon { stroke-width: 2.3; }
 nav i { position: absolute; top: 0; left: calc(50% + 6px); min-width: 19px; padding: 0 5px; border-radius: 10px; background: var(--ink); color: var(--bg); font: 700 12px/19px var(--sans); text-align: center; }
-main:has(> .actions) > nav { display: none; }
+main:has(> .actions) > nav, html.typing nav { display: none; }
+html.typing .ask { bottom: 0; }
 .actions { position: fixed; z-index: 5; inset: auto 0 0; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px calc(10px + var(--safe-b)); background: var(--bar); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: 0 -.5px 0 #8886; }
 .actions button, .actions .button { flex: 1 1 auto; display: grid; place-items: center; min-height: 50px; padding: 0 9px; background: var(--fill); font-weight: 600; }
 .actions .main { background: var(--ink); }

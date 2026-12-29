@@ -273,7 +273,6 @@ export function ClosetPage(props: Shared) {
   const adding = withSuggestions(closet).length;
   const pick = usePicking(props, typed.filter((i) => matches(i, view)), 'closet');
   const picking = selecting && !offline && typed.length > 0;
-  const gear = <a className="filter" href="#/settings" aria-label="Settings"><Icon name="settings" /></a>;
   return (
     <>
       <h1><span>Closet</span><small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
@@ -281,10 +280,9 @@ export function ClosetPage(props: Shared) {
       {waiting + adding > 0 && !picking && <a className="banner" href="#/review"><span>{waiting ? <><b>{plural(waiting, 'new item')}</b> to review</> : <><b>{plural(adding, 'suggestion')}</b> to review</>}</span><Icon name="right" /></a>}
       {typed.length > 0 && (
         <Browser items={typed} waiting={picking ? [] : untyped} view={view} setView={setView} bar={picking && pick.head(() => setSelecting(false))} picked={picking ? pick.picked : undefined}
-          extra={<>{!offline && <button type="button" className="filter" onClick={() => setSelecting(true)}>Select</button>}{gear}</>}
+          extra={!offline && <button type="button" className="filter" onClick={() => setSelecting(true)}>Select</button>}
           onTap={(id) => (picking ? pick.toggle(id) : void (location.hash = `#/item/${id}`))} />
       )}
-      {!typed.length && <div className="finder end">{gear}</div>}
       {!typed.length && !waiting && !props.adding && (
         <div className="empty"><p>Your closet is empty.</p>
           {!offline && <button className="main" onClick={() => props.add()}>Add photos</button>}</div>

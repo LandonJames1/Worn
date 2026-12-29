@@ -7,7 +7,7 @@ import { api } from './api';
 import type { Closet } from './api';
 import type { Shared } from './closet';
 import { flip, groupOf } from './filter';
-import { Chooser, OutfitCard, find } from './outfits';
+import { Chooser, OutfitCard, PlansHead, find } from './outfits';
 import { Icon, QuickRow, Sheet, Thumb, mainPhoto, message, plural, title } from './ui';
 
 const day = (d: string) => new Date(`${d}T12:00`);
@@ -65,7 +65,7 @@ export function TripsPage({ closet, offline, reload }: Shared) {
   });
   return (
     <>
-      <h1><span>Trips</span><small>{closet.trips.length}</small></h1>
+      <PlansHead closet={closet} on="trips" />
       {!offline && <div className="finder"><button className="main wide" onClick={() => setAdding(true)}>New trip</button></div>}
       <div className="cards">{list(coming)}</div>
       {past.length > 0 && <><h2 className="section"><span>Past</span><small>{past.length}</small></h2><div className="cards">{list(past)}</div></>}

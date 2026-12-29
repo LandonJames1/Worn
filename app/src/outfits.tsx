@@ -71,10 +71,22 @@ export function Chooser({ heading, closet, start, least = 0, header, save, cance
   );
 }
 
+// Outfits and trips share one page, with a switch between them.
+export const PlansHead = ({ closet, on }: { closet: Closet; on: 'outfits' | 'trips' }) => (
+  <>
+    <h1><span>Outfits</span></h1>
+    <div className="switch" role="group" aria-label="Outfits or trips">
+      {(['outfits', 'trips'] as const).map((k) => (
+        <a key={k} href={`#/${k}`} aria-label={`${k === 'trips' ? 'Trips' : 'Outfits'}, ${closet[k].length}`} aria-current={on === k ? 'true' : undefined}>{k === 'trips' ? 'Trips' : 'Outfits'}<small>{closet[k].length}</small></a>
+      ))}
+    </div>
+  </>
+);
+
 export function OutfitsPage({ closet, offline }: Shared) {
   return (
     <>
-      <h1><span>Outfits</span><small>{closet.outfits.length}</small></h1>
+      <PlansHead closet={closet} on="outfits" />
       {!offline && <div className="finder"><a className="main wide" href="#/outfit/new">New outfit</a></div>}
       {closet.outfits.length
         ? <div className="grid cols2">{closet.outfits.map((o) => <OutfitCard key={o.id} outfit={o} closet={closet} onClick={() => { location.hash = `#/outfit/${o.id}`; }} />)}</div>

@@ -14,6 +14,7 @@ import { OutfitEditor, OutfitPage, OutfitsPage } from './outfits';
 import { SettingsPage } from './settings';
 import { TripItems, TripOutfits, TripPage, TripsPage } from './trips';
 import { useSuggestions } from './suggest';
+import { watchKeyboard } from './keyboard';
 import { runUploads } from './upload';
 import type { Target, Upload } from './upload';
 import { Icon, message, plural } from './ui';
@@ -174,9 +175,9 @@ function App() {
     }
   };
   const [, kind, id, part] = hash.match(/^#\/(item|outfit|trip)\/([\w-]+)(?:\/(\w+))?$/) ?? [];
-  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/trips', '#/archive': '#/', '#/settings': '#/', '#/style': '#/', '#/chat': '#/chat' } as Record<string, string>;
+  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/outfits', '#/archive': '#/settings', '#/settings': '#/settings', '#/style': '#/settings', '#/chat': '#/chat' } as Record<string, string>;
   const item = kind === 'item' ? closet?.items.find((i) => i.id === id) : undefined;
-  const page = kind === 'outfit' ? '#/outfits' : kind === 'trip' ? '#/trips' : pages[hash] ?? '#/';
+  const page = kind === 'outfit' || kind === 'trip' ? '#/outfits' : pages[hash] ?? '#/';
   const waiting = closet?.items.filter((i) => !i.type && !i.archived).length ?? 0;
   // Tapping the page you are already on goes back to its top.
   const tab = (href: string, name: string, icon: IconName, badge = 0) => (
@@ -186,7 +187,7 @@ function App() {
   );
   const shared: Shared | null = closet && { closet, update, reload, say: setToast, offline, panel, helper, adding: running, add, view, setView, chat };
   const show = (p: Shared) => {
-    const gone = <div className="empty"><p>That is no longer here.</p><a className="main" href={page}>Go back</a></div>;
+    const gone = <div className="empty"><p>That is no longer here.</p><a className="main" href={kind === 'trip' ? '#/trips' : page}>Go back</a></div>;
     if (kind === 'item') return <ItemPage key={id} {...p} item={item} />;
     if (kind === 'outfit') {
       if (id === 'new') return <OutfitEditor key="new" {...p} />;
@@ -232,8 +233,8 @@ function App() {
         {tab('#/', 'Closet', 'closet', waiting)}
         {tab('#/outfits', 'Outfits', 'outfits')}
         <button aria-label="Add photos" disabled={offline || !closet} onClick={() => add()}><Icon name="plus" /><span>Add</span></button>
-        {tab('#/trips', 'Trips', 'trips')}
         {tab('#/chat', 'Chat', 'chat')}
+        {tab('#/settings', 'Settings', 'settings')}
       </nav>
       {toast && (
         <div className="toast" role="status"><span>{toast.text}</span>
@@ -262,4 +263,5 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     });
   }).catch(() => {});
 }
+watchKeyboard();
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

@@ -10,7 +10,8 @@ async function signIn(page: Page) {
   await expect(page.getByText('Opening your closet')).toHaveCount(0);
 }
 const tab = (page: Page, name: string | RegExp) => page.getByRole('navigation').getByRole('link', { name });
-const openSettings = async (page: Page) => { await tab(page, /Closet/).click(); await page.getByRole('link', { name: 'Settings' }).click(); };
+const openSettings = async (page: Page) => { await tab(page, 'Settings').click(); };
+const openTrips = async (page: Page) => { await tab(page, 'Outfits').click(); await page.getByRole('group', { name: 'Outfits or trips' }).getByRole('link', { name: /Trips/ }).click(); };
 const toReview = async (page: Page) => { await tab(page, /Closet/).click(); await page.getByRole('link', { name: 'to review' }).click(); };
 const photoAction = async (page: Page, name: string) => {
   await page.getByRole('button', { name: 'Photos', exact: true }).click();
@@ -524,6 +525,55 @@ test('name an item and find it, with the bottom bar always in place and nothing 
   await check();
 });
 
+test('the bottom bar steps aside while typing, on every page', async ({ page, request }) => {
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 1));
+  await uploaded(page, 1);
+  await details(request, [{ type: 'Shirt' }]);
+  await page.goto('');
+  await page.reload();
+  const bar = page.getByRole('navigation');
+  await expect(bar.locator('a, button')).toHaveText(['Closet', 'Outfits', 'Add', 'Chat', 'Settings']);
+  const place = await bar.boundingBox();
+  const fields: [string, string][] = [['#/', 'Search your closet'], ['#/chat', 'Message'], ['#/settings', 'City'], ['#/style', 'Height'], ['#/style', 'Preferences']];
+  for (const [hash, name] of fields) {
+    await page.evaluate((h) => { location.hash = h; }, hash);
+    const field = page.getByLabel(name, { exact: true });
+    await expect(bar).toBeVisible();
+    await field.click();
+    await expect(bar, name).toBeHidden();
+    await page.waitForTimeout(600);
+    await expect(bar, name).toBeHidden();
+    if (hash === '#/chat') {
+      const ask = (await page.locator('.ask').boundingBox())!;
+      expect(Math.abs(ask.y + ask.height - page.viewportSize()!.height)).toBeLessThanOrEqual(1);
+    }
+    await field.blur();
+    await expect(bar, name).toBeVisible();
+    expect(await bar.boundingBox()).toEqual(place);
+  }
+  // Leaving a page while typing brings the bar back too. A checkbox or button never hides it.
+  await page.getByLabel('Height').focus();
+  await expect(bar).toBeHidden();
+  await page.evaluate(() => { location.hash = '#/trips'; });
+  await expect(bar).toBeVisible();
+  await expect(tab(page, 'Outfits')).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('button', { name: 'New trip' }).click();
+  await page.getByLabel('Destination').fill('Rome');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('heading', { name: 'Rome' })).toBeVisible();
+  await expect(bar).toBeVisible();
+  await openTrips(page);
+  await expect(page.getByRole('link', { name: /Rome/ })).toBeVisible();
+  await page.screenshot({ path: 'test-results/trips.png' });
+  await tab(page, 'Outfits').click();
+  await expect(page.getByRole('link', { name: 'New outfit' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/outfits.png' });
+  await tab(page, 'Closet').click();
+  await expect(tiles(page)).toHaveCount(1);
+  await page.screenshot({ path: 'test-results/closet.png' });
+});
+
 test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
   await signIn(page);
   await pick(page).setInputFiles(await photos(page, 4));
@@ -551,7 +601,7 @@ test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
   await choose('Save (2)');
   await expect(page.getByRole('heading', { name: 'White T-shirt, blue jeans' })).toBeVisible();
 
-  await tab(page, 'Trips').click();
+  await openTrips(page);
   await choose('New trip');
   await page.getByLabel('Destination').fill('Rome');
   await page.getByLabel('First day').fill('2027-05-03');
@@ -580,7 +630,7 @@ test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
   await expect(page.getByRole('checkbox', { name: 'Blue jeans' })).toBeChecked();
   await page.getByRole('checkbox', { name: 'Blue jeans' }).uncheck();
   await expect(page.getByText('0 of 3')).toBeVisible();
-  await tab(page, 'Trips').click();
+  await openTrips(page);
   await expect(page.getByRole('link', { name: /Rome.*0 of 3 packed/ })).toBeVisible();
 
   // Deleting clothes says what else it affects. Deleting an outfit keeps the clothes.
@@ -600,7 +650,6 @@ test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
 test('chat about the closet, save an outfit it suggests, and start over', async ({ page, request }) => {
   test.setTimeout(90_000);
   await signIn(page);
-  await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
   await pick(page).setInputFiles(await photos(page, 3, 'cutout'));
   await uploaded(page, 3);
   await details(request, [{ type: 'T-shirt', color: 'White' }, { type: 'Jeans', color: 'Blue' }, { type: 'Coat' }]);
@@ -681,6 +730,7 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   expect((sent[4] as unknown as { place: unknown }).place).toEqual({ name: 'Springfield, Illinois', latitude: 39.8, longitude: 10 });
 
   // The box stays above the bottom bar, and nothing touches the edges.
+  await expect(page.getByRole('navigation')).toBeVisible();
   const [ask, bar] = [(await page.locator('.ask').boundingBox())!, (await page.getByRole('navigation').boundingBox())!];
   expect(Math.abs(ask.y + ask.height - bar.y)).toBeLessThanOrEqual(1);
   for (const e of await page.locator('.chat p, .chat img, .chat button, .ask textarea, .ask button').all()) {

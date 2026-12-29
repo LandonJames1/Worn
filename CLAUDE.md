@@ -70,7 +70,8 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - No help text anywhere: no instructions, tips, or explanations on any screen. Only status, errors, and questions before deleting or restoring.
 - Pop-ups show at the top of the screen for 1.5 seconds, or 3 if they have Undo or a long message. The upload message clears itself after 3.
 - Nothing on a page touches the edges of the screen, least of all photos.
-- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Trips, Chat. Settings is a gear in the closet's search row, which stays in place while scrolling. No back arrows or buttons at the top that scroll away. Review opens from the closet when something is waiting. Archive is in Settings.
+- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from the closet when something is waiting. Archive is in Settings.
+- The bottom bar never rides up on top of the keyboard. It is hidden while typing.
 - An item's page title is its name, or a description such as "White T-shirt" if it has none. The name is not repeated in the details.
 - Item, outfit, and trip pages have one row of matching buttons. Every photo action is in one list under Photos.
 - Light and dark mode, following the iPhone setting.
@@ -206,6 +207,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - `VERSION` in `api/claude.ts` goes up when a question improves. Every item is then asked about once more, at a few cents for the whole closet. Dismissed suggestions stay dismissed until then.
 - Neon's free plan allows 10 branches, and all 10 are in use. An old backup branch has to go before a new one can be made. Ask first. Until then, `node scripts/save-tables.mjs real` saves the closet's data, without photos, to `backups/` on the owner's Mac, which git ignores.
 - Changing an item's type clears a fit or sleeves that the new type cannot have.
+- `app/src/keyboard.ts` hides the bottom bar while a text field is in use, on touch screens only. Sending a chat message closes the keyboard.
 - The bottom bar is replaced by the action buttons while items are picked.
 - iPhone uploads can arrive out of order and without timestamps. Never group photos into items by upload order or time alone.
 - Resize photos on the phone and convert them to JPEG before uploading. Upload a few at a time, show progress, and allow retrying failures without redoing the rest.

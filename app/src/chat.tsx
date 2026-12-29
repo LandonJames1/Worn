@@ -7,6 +7,7 @@ import { api, loadThumb, savedPlace } from './api';
 import type { Closet, Shown } from './api';
 import type { Shared } from './closet';
 import { fit } from './cutout';
+import { TOUCH } from './keyboard';
 import { asWorn, find } from './outfits';
 import { dates } from './trips';
 import { Icon, Tile, mainPhoto, message } from './ui';
@@ -135,6 +136,8 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
       if (!text || state.busy) return;
       // A question that failed is replaced by the new one, so questions and answers always alternate.
       const before = state.messages.at(-1)?.role === 'user' ? state.messages.slice(0, -1) : state.messages;
+      // Puts the keyboard away, so the answer has the whole screen.
+      if (TOUCH) (document.activeElement as HTMLElement | null)?.blur();
       change({ draft: '' });
       void ask([...before, { role: 'user', text }]);
     },
