@@ -23,6 +23,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Photos of things to buy, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up searches and a few real store pages, but not with Claude's real web search, so whether Claude Haiku 5.5 may use it and what it costs are not checked yet.
 - Outfits shown as worn, approved 2026-12-29: built, waiting for the owner to test with real photos. Tested with drawings and test shapes only.
 - Open and closed pieces, approved 2026-12-29: built, waiting for the owner to test. Tested with one real open jacket photo from the owner, over drawn clothes.
+- Ties, approved 2026-12-29: built, waiting for the owner to test. Tested with drawings only.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -52,6 +53,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - When Claude suggests buying something in the chat, a Show photos button under it finds up to 3 real examples from stores, with the store's name, and the price when the store lists it. Tapping one opens the store. Nothing is looked up, or paid for, until the tap.
 - An outfit is shown as one picture, laid out as if worn: tops over bottoms over shoes, jackets on top, hats above, bags and other things beside. It replaces the separate photos in the outfits list, trips, and Claude's outfit suggestions, and shows while building an outfit. An opened outfit has a large picture and the separate photos below it. In the chat, the picture is as wide as the text, with its pieces in one row of small photos under it that scrolls sideways, and tapping one opens it. A button in the picture's top right corner takes the jacket off or puts it back on. It says what a tap does: "Jacket off" or "Jacket on". Pieces may cover each other here. The layout is automatic, with no moving or resizing by hand for now. Samples are in `design/outfit-view/`.
 - A shirt, sweater, hoodie, jacket, blazer, or coat can have one open photo, marked under Photos with "This is the open photo". Outfit pictures then show it open when there is something under it, with a button in the top left corner, such as "Close shirt" or "Open shirt", that says what a tap does. It starts open. Which way it was left is not saved.
+- Tie is a type, under Accessories. A tie's only photo is of it tied, with a knot and nothing around the neck, made in Gemini. The owner swaps it in with Replace this photo. In an outfit with a Shirt, it hangs from the collar to the waist, over the shirt and under everything else. A shirt with a tie stays closed. Claude suggests a tie only with a collared shirt, for something dressy or when asked.
 - Not every outfit needs a jacket. Claude adds one only when the weather, occasion, or look calls for it, and the jacket button only shows when there is one over a top. Claude adds accessories from the closet whenever they suit the outfit.
 - Those photos are found with Claude's own web search, on the same key. The owner does not want another service, account, or key added.
 - The owner dislikes using an outside weather service. Open-Meteo stays for now, but it has to be changed later. One option is Claude's web search, at about 1 to 3 cents a lookup and less exact. Ask before choosing.
@@ -192,6 +194,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Neon pauses sign-ins for about 10 seconds after 5 in a row. The app must not report that as a wrong password.
 - Replacing a photo links the new one to the old one. Deleting a photo also deletes the earlier ones it replaced, after asking.
 - A label photo or an open photo is never an item's main photo while it has another photo. Marking a second photo as open takes over from the first.
+- A tie goes beside the outfit if there is no Shirt, or if its photo is not between 3.5 and 12 times as tall as wide, which means it is flat or rolled up.
 - An open photo must be a cutout whose gap is see-through, without the inside back. It is drawn at the same height as the closed one, whose shape decides all the sizes, so opening or closing moves nothing else. Claude is not asked about open photos.
 - Archived items cannot be edited until restored.
 - Offline: the closet list and every current thumbnail are saved on the phone each time the closet loads. Signing out removes them. Playwright's default private mode forgets saved photos on reload, so the offline test uses a normal profile.

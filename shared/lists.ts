@@ -1,10 +1,10 @@
-// The owner approved these lists on 2026-12-27.
+// The owner approved these lists on 2026-12-27, and Tie on 2026-12-29.
 export const GROUPS = {
   Tops: ['T-shirt', 'Shirt', 'Sweater', 'Hoodie'],
   Layers: ['Jacket', 'Coat', 'Blazer'],
   Bottoms: ['Jeans', 'Pants', 'Shorts'],
   Shoes: ['Shoes'],
-  Accessories: ['Hat', 'Belt', 'Bag', 'Accessory'],
+  Accessories: ['Hat', 'Tie', 'Belt', 'Bag', 'Accessory'],
   Other: ['Other'],
 } as const;
 export type Group = keyof typeof GROUPS;

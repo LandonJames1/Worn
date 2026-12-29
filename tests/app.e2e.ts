@@ -810,6 +810,59 @@ test('a shirt with an open photo can be shown open or closed over a T-shirt', as
   await expect.poll(async () => near(await middle(), [255, 0, 0]), { timeout: 10_000 }).toBe(true);
 });
 
+test('a tie hangs from the shirt collar in an outfit', async ({ page, request }) => {
+  await signIn(page);
+  const files = await page.evaluate(() => (['tie', 'pants', 'shirt'] as const).map((k) => {
+    const c = document.createElement('canvas');
+    c.width = 900; c.height = 1200;
+    const x = c.getContext('2d')!;
+    const shape = (color: string, p: number[]) => { x.fillStyle = color; x.beginPath(); for (let i = 0; i < p.length; i += 2) x.lineTo(p[i], p[i + 1]); x.fill(); };
+    if (k === 'tie') { shape('#a00', [415, 100, 485, 100, 465, 170, 435, 170]); shape('#a00', [435, 170, 465, 170, 520, 1000, 450, 1080, 380, 1000]); }
+    if (k === 'pants') shape('#345', [270, 50, 630, 50, 690, 1150, 540, 1150, 450, 350, 360, 1150, 210, 1150]);
+    if (k === 'shirt') { shape('#def', [340, 100, 560, 100, 760, 200, 870, 900, 760, 920, 680, 420, 680, 1050, 220, 1050, 220, 420, 140, 920, 30, 900, 140, 200]); shape('#fff', [340, 100, 560, 100, 550, 210, 450, 150, 350, 210]); }
+    return { name: k, b64: c.toDataURL('image/png').split(',')[1] };
+  }));
+  await pick(page).setInputFiles(files.map((f) => ({ name: `${f.name}.png`, mimeType: 'image/png', buffer: Buffer.from(f.b64, 'base64') })));
+  await uploaded(page, 3);
+  const headers = { authorization: `Bearer ${token}` };
+  const load = async () => (await (await request.get(`${api}/items`, { headers })).json()).items as { id: string; photos: { thumbMaskUrl: string }[] }[];
+  // Told apart by shape, because uploads can arrive in any order.
+  const ids: Record<string, string> = {};
+  for (const i of await load()) {
+    const png = (await (await request.get(i.photos[0].thumbMaskUrl)).body()).toString('base64');
+    const solid = await page.evaluate(async (b64) => {
+      const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
+      const c = document.createElement('canvas'); c.width = 90; c.height = 120;
+      const x = c.getContext('2d')!; x.drawImage(img, 0, 0, 90, 120);
+      return x.getImageData(0, 0, 90, 120).data.filter((v, n) => n % 4 === 3 && v > 100).length / 10800;
+    }, png);
+    ids[solid < .15 ? 'Tie' : solid < .45 ? 'Pants' : 'Shirt'] = i.id;
+  }
+  expect(Object.keys(ids).sort()).toEqual(['Pants', 'Shirt', 'Tie']);
+  // Tie is a type that can be picked.
+  await page.goto(`#/item/${ids.Tie}`);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Tie', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Save/ }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  for (const type of ['Pants', 'Shirt']) await request.post(`${api}/items/details`, { headers, data: { itemIds: [ids[type]], set: { type } } });
+  const outfit = crypto.randomUUID();
+  await request.post(`${api}/outfits/save`, { headers, data: { id: outfit, name: 'Dinner', itemIds: Object.values(ids) } });
+  await page.goto(`#/outfit/${outfit}`);
+  await page.reload();
+  await expect(page.locator('.worn .figure img')).toHaveCount(3);
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: 'test-results/tie.png' });
+  // The knot is on the shirt, just below its collar, and the tie is in front.
+  const order = await page.locator('.worn [data-piece]').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.piece));
+  expect(order).toEqual([ids.Pants, ids.Shirt, ids.Tie]);
+  const [t, s] = await Promise.all(['Tie', 'Shirt'].map(async (k) => (await page.locator(`.worn [data-piece="${ids[k]}"]`).boundingBox())!));
+  const [knot, collar] = [t.y + t.height / 12, s.y + s.height / 12];
+  expect(knot).toBeGreaterThan(collar);
+  expect(knot - collar).toBeLessThan(s.height * .07);
+  expect(Math.abs(t.x + t.width / 2 - s.x - s.width / 2)).toBeLessThan(3);
+});
+
 test('an outfit in the chat has a jacket button in its corner and a row of its pieces', async ({ browser, request }) => {
   // The answer is made up here, and a service worker would hide the question from the test.
   const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
@@ -891,6 +944,8 @@ test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
     await page.getByLabel('Name').fill(name);
     for (const i of items) await choose(`${i}, 1 photo`);
     await choose(`Save (${items.length})`);
+    // The message from an earlier save can still be on the screen, so the outfit's own page is what shows that this one is done.
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
     await expect(page.getByText('Outfit saved')).toBeVisible();
   };
   await make('Museum day', 'White T-shirt', 'Blue jeans');

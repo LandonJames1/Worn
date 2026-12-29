@@ -13,7 +13,7 @@ export type Figure = { width: number; height: number; spots: Spot[] };
 // How long each type is, and the widest it can be, so that something folded or lying on its side does not become huge.
 const SIZES: Record<string, [length: number, widest: number]> = {
   'T-shirt': [28, 38], Shirt: [30, 38], Sweater: [27, 40], Hoodie: [30, 40], Jacket: [28, 42], Blazer: [31, 42], Coat: [39, 44],
-  Jeans: [41, 26], Pants: [41, 26], Shorts: [20, 26], Shoes: [13, 13], Hat: [8, 11], Belt: [11, 11], Bag: [15, 14], Accessory: [9, 9],
+  Jeans: [41, 26], Pants: [41, 26], Shorts: [20, 26], Shoes: [13, 13], Hat: [8, 11], Tie: [16, 9], Belt: [11, 11], Bag: [15, 14], Accessory: [9, 9],
 };
 const TOPS = ['T-shirt', 'Shirt', 'Sweater', 'Hoodie'];
 const LAYERS = ['Jacket', 'Blazer', 'Coat'];
@@ -28,8 +28,11 @@ export const hasJacket = (types: (string | null)[]) => types.some(isLayer) && ty
 // Pieces that can be worn open. A T-shirt has nothing to undo.
 export const canOpen = (type: string | null) => type !== 'T-shirt' && (groupOfType(type) === 'Tops' || isLayer(type));
 // The pieces of this outfit that can be shown open, outermost first. There has to be something under them, or the gap would show nobody.
+// A shirt with a tie on it stays closed.
 export const openable = <P extends { type: string | null; open?: unknown }>(pieces: P[]) =>
-  [...TOPS, ...LAYERS].map((t) => pieces.find((p) => p.type === t)).filter((p) => !!p).filter((p, i) => i > 0 && !!p.open && canOpen(p.type)).reverse();
+  [...TOPS, ...LAYERS].map((t) => pieces.find((p) => p.type === t)).filter((p) => !!p).filter((p, i) => i > 0 && !!p.open && canOpen(p.type) && !(p.type === 'Shirt' && pieces.some((t) => t.type === 'Tie'))).reverse();
+// Whether a tie's photo shows it tied: a knot with one end hanging. One laid flat or rolled up is much longer or wider than that.
+const isTied = ({ width, height }: Shape) => height > width * 3.5 && height < width * 12;
 
 const grow = (s: Shape, by: number): Shape => ({ ...s, width: s.width * by, height: s.height * by });
 
@@ -81,7 +84,8 @@ export function arrange(pieces: Piece[], jacket = true, shut: ReadonlySet<string
   const beside: Piece[] = [];
   for (const p of pieces) {
     const group = groupOfType(p.type);
-    const place = group === 'Tops' || group === 'Layers' ? p.type! : group === 'Bottoms' || group === 'Shoes' ? group : p.type === 'Hat' ? 'Hat' : null;
+    const place = group === 'Tops' || group === 'Layers' ? p.type! : group === 'Bottoms' || group === 'Shoes' ? group
+      : p.type === 'Hat' || (p.type === 'Tie' && isTied(p.shape) && pieces.some((s) => s.type === 'Shirt')) ? p.type : null;
     if (place && !worn.has(place)) worn.set(place, p);
     else beside.push(p);
   }
@@ -129,10 +133,19 @@ export function arrange(pieces: Piece[], jacket = true, shut: ReadonlySet<string
   if (shoes) put(shoes, floor, size(shoes));
   if (bottoms) put(bottoms, waist, legs!);
   const rise = ([p, s]: [Piece, Shape]) => -s.height * collar(p.type, s);
-  for (const u of dressed) put(u[0], rise(u), u[1], isLayer(u[0].type));
+  // The knot sits at the shirt's collar button, and the tip at the waist. Whatever is worn over the shirt also covers the tie.
+  const tie = worn.get('Tie');
+  const hang = ([, s]: [Piece, Shape]) => { const y = s.height * .05; return { y, shape: grow(tie!.shape, (waist + .5 - y) / tie!.shape.height) }; };
+  for (const u of dressed) {
+    put(u[0], rise(u), u[1], isLayer(u[0].type));
+    if (tie && u[0].type === 'Shirt') { const { y, shape } = hang(u); put(tie, y, shape); }
+  }
   if (hat) { const s = size(hat); put(hat, -s.height - 1.5, s); }
   // Tops at the size they have without the jacket. The frame has room for both.
   const without = new Map(bare.map((b) => [b[0].id, { x: -b[1].width / 2, y: rise(b), width: b[1].width, height: b[1].height }]));
+
+  const plain = tie && bare.find(([p]) => p.type === 'Shirt');
+  if (plain) { const { y, shape: { width, height } } = hang(plain); without.set(tie.id, { x: -width / 2, y, width, height }); }
 
   // Everything else goes in columns beside the legs, right side first.
   let [top, bottom] = spots.length ? [Math.min(...spots.map((s) => s.y)), Math.max(...spots.map((s) => s.y + s.height))] : [0, 0];

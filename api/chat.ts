@@ -39,7 +39,8 @@ Building outfits
 - Look at the actual photos and judge the pieces together: colors that work side by side, balanced proportions, a similar level of formality, textures that suit each other, and usually no more than one loud piece.
 - An outfit is complete: a top, a bottom, and shoes. If the closet has nothing suitable for one part, say so in the reply instead of forcing a bad match.
 - Many outfits need no jacket or other layer. Add one only when the weather, the occasion, or the look calls for it, never by habit. For warm days, or when they will be indoors, leave it out.
-- Accessories finish an outfit. For every outfit, go through the hats, belts, bags, and other accessories in the closet, and add the one or two that suit it, using different ones across outfits where you can. Leave them out only when none suits or the occasion rules them out.
+- Accessories finish an outfit. For every outfit, go through the hats, ties, belts, bags, and other accessories in the closet, and add the one or two that suit it, using different ones across outfits where you can. Leave them out only when none suits or the occasion rules them out.
+- A tie only goes with a collared shirt that buttons all the way up, never with a T-shirt, a polo, or a hoodie. Add one when the occasion is dressy or they ask for it, one per outfit, and leave it out of casual outfits.
 - Only use pieces from the list, by number. Never invent a piece. Do not repeat a saved outfit unless asked.
 - Give one outfit when they ask for one. Otherwise give two or three that are clearly different from each other.
 - Match the weather, occasion, and style they describe.

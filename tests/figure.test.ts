@@ -140,3 +140,37 @@ test('opening or closing a piece moves nothing else, and everything stays in the
     }
   }
 });
+
+test('a tied tie hangs from the shirt collar to the waist, over the shirt and under everything else', () => {
+  const tie = { id: 'tie', type: 'Tie', shape: { width: 14, height: 100 } };
+  const pieces = [tie, piece('Shirt'), piece('Sweater'), piece('Blazer'), piece('Pants')];
+  for (const [list, order] of [[pieces, ['Pants', 'Shirt', 'tie', 'Sweater', 'Blazer']], [pieces.filter((p) => p.type !== 'Sweater'), ['Pants', 'Shirt', 'tie', 'Blazer']]] as const) {
+    for (const jacket of [true, false]) {
+      const f = arrange([...list], jacket);
+      expect(f.spots.map((s) => s.id)).toEqual(order.filter((t) => jacket || t !== 'Blazer'));
+      const [t, shirt, pants] = [at(f, 'tie'), at(f, 'Shirt'), at(f, 'Pants')];
+      expect(t.x + t.width / 2).toBeCloseTo(f.width / 2);
+      expect(t.y).toBeGreaterThan(shirt.y);
+      expect(t.y - shirt.y).toBeLessThan(shirt.height * .08);
+      expect(t.y + t.height - pants.y).toBeCloseTo(.5);
+      expect(t.width / t.height).toBeCloseTo(.14);
+    }
+  }
+});
+
+test('a tie goes beside the outfit without a shirt, or when its photo shows it flat or rolled up', () => {
+  const beside = (shape: { width: number; height: number }, top: string) => {
+    const f = arrange([{ id: 'tie', type: 'Tie', shape }, piece(top), piece('Pants')]);
+    const [t, body] = [at(f, 'tie'), at(f, 'Pants')];
+    return t.x >= body.x + body.width || t.x + t.width <= body.x;
+  };
+  expect(beside({ width: 14, height: 100 }, 'Shirt')).toBe(false);
+  expect(beside({ width: 14, height: 100 }, 'T-shirt')).toBe(true);
+  for (const shape of [{ width: 75, height: 100 }, { width: 6, height: 100 }, { width: 100, height: 10 }]) expect(beside(shape, 'Shirt')).toBe(true);
+});
+
+test('a shirt with a tie stays closed', () => {
+  const list = [{ type: 'T-shirt' }, { type: 'Shirt', open: true }, { type: 'Jacket', open: true }];
+  expect(openable(list).map((p) => p.type)).toEqual(['Jacket', 'Shirt']);
+  expect(openable([...list, { type: 'Tie' }]).map((p) => p.type)).toEqual(['Jacket']);
+});
