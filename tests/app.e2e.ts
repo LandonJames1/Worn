@@ -161,6 +161,17 @@ for (const scheme of ['light', 'dark'] as const) {
     // The review button sits between the page's name and the count.
     await tab(page, /Closet/).click();
     await expect(page.getByRole('link', { name: 'to review' })).toBeVisible();
+    // They share one baseline: with no descenders in "Closet" or the count, an empty inline box marks it.
+    const lines = await page.locator('h1 > *').evaluateAll((all) => all.map((e) => {
+      const mark = document.createElement('span');
+      mark.style.cssText = 'display:inline-block;width:0;height:0';
+      e.append(mark);
+      const { bottom } = mark.getBoundingClientRect();
+      mark.remove();
+      return bottom;
+    }));
+    expect(lines).toHaveLength(3);
+    expect(Math.max(...lines) - Math.min(...lines)).toBeLessThan(1);
     await page.screenshot({ path: 'test-results/todo.png' });
     await toReview(page);
     await looksRight('.tile .stage');

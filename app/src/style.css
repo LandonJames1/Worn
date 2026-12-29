@@ -52,9 +52,9 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .switch small { font-size: .85rem; font-weight: 400; opacity: .8; }
 .switch [aria-current] { background: var(--ink); color: var(--bg); }
 
-/* Sits between the page name and the count. The area that can be tapped is larger than it looks. */
-.todo { position: relative; align-self: center; margin-left: auto; min-height: 0; padding: 8px 12px; background: var(--ink); color: var(--bg); font: 600 min(.85rem, 16px)/1.2 var(--sans); letter-spacing: 0; white-space: nowrap; }
-.todo::before { content: ''; position: absolute; inset: -8px -4px; }
+/* Sits between the page name and the count, in the same lettering and on the same line. The area that can be tapped is larger than it looks. */
+.todo { position: relative; margin-left: auto; min-height: 0; font-size: .28em; line-height: 1; letter-spacing: -.005em; white-space: nowrap; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .25em; }
+.todo::before { content: ''; position: absolute; inset: -16px -8px; }
 .quick { display: flex; gap: 8px; padding: 0 16px 14px; }
 .quick button { flex: 1 1 0; min-width: 0; max-width: 50%; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: var(--fill); font-size: min(.85rem, 17px); font-weight: 600; }
 .options { display: grid; gap: 8px; padding-top: 8px; }
