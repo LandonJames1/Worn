@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { arrange, collar, hasJacket } from '../shared/figure';
+import { arrange, canOpen, collar, hasJacket, openable } from '../shared/figure';
 import { TYPES } from '../shared/lists';
 
 const SHAPES: Record<string, [number, number]> = { Jeans: [40, 100], Pants: [40, 100], Shorts: [86, 100], Shoes: [128, 100], 'T-shirt': [120, 90], Coat: [63, 100] };
@@ -98,5 +98,45 @@ test('a jacket covers a wide sweater, and a T-shirt stays inside the sweater', (
     if (j) expect(j.y).toBeLessThan(s.y - 4);
     expect(at(f, 'Pants').y).toBeLessThan(s.y + s.height);
     expect(at(f, 'Pants').height).toBeGreaterThan(s.height);
+  }
+});
+
+test('only a piece with an open photo and something under it can be open', () => {
+  const of = (...list: [string, boolean][]) => openable(list.map(([type, open]) => ({ type, open: open || undefined }))).map((p) => p.type);
+  expect(of(['T-shirt', false], ['Shirt', true], ['Jacket', true])).toEqual(['Jacket', 'Shirt']);
+  expect(of(['Shirt', true], ['Jeans', false])).toEqual([]);
+  expect(of(['Shirt', true], ['Jacket', false])).toEqual([]);
+  expect(['Shirt', 'Hoodie', 'Sweater', 'Coat', 'T-shirt', 'Jeans', null].map(canOpen)).toEqual([true, true, true, true, false, false, false]);
+});
+
+test('opening or closing a piece moves nothing else, and everything stays in the frame', () => {
+  // The same garments, wider once open.
+  const open = (type: string) => ({ ...piece(type), open: { width: 95, height: 100 } });
+  for (const pieces of [
+    [piece('T-shirt'), open('Shirt'), piece('Jeans'), piece('Bag'), piece('Belt')],
+    [piece('T-shirt'), open('Shirt'), { id: 'Jacket', type: 'Jacket', shape: PUFFER, open: { ...PUFFER, width: 360 } }, piece('Shorts'), piece('Hat')],
+  ]) {
+    for (const jacket of [true, false]) {
+      const ids = openable(pieces).map((p) => p.id);
+      const both = [new Set<string>(), new Set(ids)].map((shut) => arrange(pieces, jacket, shut));
+      const [opened, closed] = both;
+      expect([opened.width, opened.height]).toEqual([closed.width, closed.height]);
+      for (const s of opened.spots) {
+        const other = at(closed, s.id);
+        if (!ids.includes(s.id)) { expect(s).toEqual(other); continue; }
+        expect([s.open, other.open]).toEqual([true, undefined]);
+        expect([s.y, s.height]).toEqual([other.y, other.height]);
+        expect(s.x + s.width / 2).toBeCloseTo(other.x + other.width / 2);
+        expect(s.width).toBeGreaterThan(other.width);
+      }
+      for (const f of both) for (const s of f.spots) {
+        expect(Math.min(s.x, s.y)).toBeGreaterThan(0);
+        expect(s.x + s.width).toBeLessThan(f.width);
+        expect(s.y + s.height).toBeLessThan(f.height);
+      }
+      // No bare skin between the T-shirt and the pants.
+      const legs = opened.spots.find((s) => s.id === 'Jeans' || s.id === 'Shorts')!;
+      expect(at(opened, 'T-shirt').y + at(opened, 'T-shirt').height).toBeGreaterThan(legs.y);
+    }
   }
 });

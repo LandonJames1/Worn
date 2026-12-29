@@ -40,6 +40,8 @@ function describe(item: Item) {
 }
 export const title = (item: Item) => item.name || describe(item);
 export const mainPhoto = (item: Item) => item.photos.find((p) => p.id === item.mainPhotoId) ?? item.photos[0];
+// The photo that shows the piece worn open, if there is one besides the main photo.
+export const openPhoto = (item: Item) => item.photos.find((p) => p.kind === 'open' && p.id !== mainPhoto(item).id);
 
 // True once something is on the screen or close to it, so long pages only load what is needed.
 export function useNear() {

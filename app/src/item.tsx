@@ -4,7 +4,8 @@ import type { Item } from './api';
 import { archive, usedIn } from './closet';
 import type { Shared } from './closet';
 import { DetailsSheet, LABEL } from './details';
-import { acceptSuggestions, inWords, suggestedFor } from './suggest';
+import { acceptSuggestions, inWords, likelyType, suggestedFor } from './suggest';
+import { canOpen } from '../../shared/figure';
 import { FIELDS, applies } from '../../shared/lists';
 import { Full, Icon, QuickRow, Sheet, Thumb, message, plural, title } from './ui';
 import type { Quick } from './ui';
@@ -25,6 +26,7 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add, helpe
   const many = item.photos.length > 1;
   const main = photo.id === item.mainPhotoId;
   const label = photo.kind === 'label';
+  const open = photo.kind === 'open';
   const canChange = !offline && !item.archived;
   const otherGarment = item.photos.some((p) => p.id !== photo.id && p.kind === 'garment');
 
@@ -66,12 +68,12 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add, helpe
   return (
     <>
       <button className="stage hero" aria-label="Open full size photo" onClick={() => setZoom(true)}>
-        <Thumb key={photo.id} photo={photo} />{label && <span className="tag">Label</span>}</button>
+        <Thumb key={photo.id} photo={photo} />{label && <span className="tag">Label</span>}{open && <span className="tag">Open</span>}</button>
       {many && (
         <div className="strip" role="group" aria-label="Photos">
           {item.photos.map((p, i) => (
             <button key={p.id} className="stage" aria-pressed={p.id === photo.id}
-              aria-label={`Photo ${i + 1}${p.id === item.mainPhotoId ? ', main' : ''}${p.kind === 'label' ? ', label' : ''}`}
+              aria-label={`Photo ${i + 1}${p.id === item.mainPhotoId ? ', main' : ''}${p.kind === 'garment' ? '' : `, ${p.kind}`}`}
               onClick={() => setCurrent(p.id)}><Thumb photo={p} /></button>
           ))}
         </div>
@@ -107,9 +109,11 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add, helpe
             {option('Add photos', () => add({ itemId: item.id, kind: 'garment' }))}
             {option('Replace this photo', () => add({ replaces: photo.id }))}
             {photo.earlier.length > 0 && option('Go back to an earlier photo', () => setVersions(true))}
-            {!main && !label && option('Make this the main photo', () => void change(`/photos/${photo.id}/main`, {}, 'Main photo changed'))}
+            {!main && !label && !open && option('Make this the main photo', () => void change(`/photos/${photo.id}/main`, {}, 'Main photo changed'))}
             {label ? option('This is not a label', () => void change(`/photos/${photo.id}/kind`, { kind: 'garment' }, 'No longer marked as a label'))
-              : otherGarment && option('This is a label', () => void change(`/photos/${photo.id}/kind`, { kind: 'label' }, 'Marked as a label'))}
+              : !open && otherGarment && option('This is a label', () => void change(`/photos/${photo.id}/kind`, { kind: 'label' }, 'Marked as a label'))}
+            {open ? option('This is not the open photo', () => void change(`/photos/${photo.id}/kind`, { kind: 'garment' }, 'No longer marked as open'))
+              : !label && otherGarment && canOpen(likelyType(item)) && option('This is the open photo', () => void change(`/photos/${photo.id}/kind`, { kind: 'open' }, 'Marked as open'))}
             {many && option('Move to its own item', () => void change(`/photos/${photo.id}/split`, {}, 'Photo moved to its own item'))}
             {many && option('Delete this photo', () => remove({ photoIds: [photo.id] },
               photo.earlier.length ? `Delete this photo and the ${plural(photo.earlier.length, 'earlier photo')} it replaced?` : 'Delete this photo?', false), true)}

@@ -181,11 +181,11 @@ async function lockPhoto(db: Db, id: string) {
   return { item, photos, photo, heads, current: heads.includes(photo) };
 }
 
-// Keeps every main photo valid: in the item, current, and not a label unless there is nothing else.
+// Keeps every main photo valid: in the item, current, and neither a label nor an open photo unless there is nothing else.
 const fixMain = (db: Db, itemIds: string[]) => db.query(
   `update items i set main_photo_id = (
      select p.id from photos p where p.item_id = i.id and p.uploaded_at is not null and p.id not in ${REPLACED}
-      order by p.kind = 'label', p.created_at, p.id limit 1)
+      order by p.kind = 'label', p.kind = 'open', p.created_at, p.id limit 1)
     where i.id = any($1::uuid[]) and i.merged_into is null and not exists (
       select 1 from photos p where p.id = i.main_photo_id and p.item_id = i.id and p.id not in ${REPLACED}
          and (p.kind = 'garment' or not exists (select 1 from photos g where g.item_id = i.id and g.kind = 'garment')))`, [itemIds]);
@@ -521,7 +521,7 @@ app.post('/photos/:id/main', async (c) => {
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
   const ok = await transaction(async (db) => {
     const at = await lockPhoto(db, id);
-    if (!at?.current || at.photo.kind === 'label') return false;
+    if (!at?.current || at.photo.kind !== 'garment') return false;
     await db.query('update items set main_photo_id = $2, updated_at = now() where id = $1', [at.item.id, id]);
     return true;
   });
@@ -531,16 +531,18 @@ app.post('/photos/:id/main', async (c) => {
 app.post('/photos/:id/kind', async (c) => {
   const id = c.req.param('id');
   const { kind } = await readBody(c);
-  if (!isUuid(id) || (kind !== 'garment' && kind !== 'label')) return fail(c, 400, 'Bad photo');
+  if (!isUuid(id) || !['garment', 'label', 'open'].includes(kind as string)) return fail(c, 400, 'Bad photo');
   const ok = await transaction(async (db) => {
     const at = await lockPhoto(db, id);
     if (!at?.current) return false;
-    if (kind === 'label' && !at.heads.some((p) => p.id !== id && p.kind === 'garment')) return false;
+    if (kind !== 'garment' && !at.heads.some((p) => p.id !== id && p.kind === 'garment')) return false;
+    // Only one photo shows the piece open.
+    if (kind === 'open') await db.query(`update photos set kind = 'garment' where item_id = $1 and kind = 'open'`, [at.item.id]);
     await db.query('update photos set kind = $2 where id = any($1::uuid[])', [versionsOf(at.photo, at.photos).map((p) => p.id), kind]);
     await fixMain(db, [at.item.id]);
     return true;
   });
-  return ok ? c.json({ ok: true }) : fail(c, 409, 'An item needs at least one photo that is not a label');
+  return ok ? c.json({ ok: true }) : fail(c, 409, 'An item needs at least one other photo of the piece');
 });
 
 // Goes back to an earlier photo. The one it takes over from is kept as an earlier photo in turn.
@@ -708,7 +710,7 @@ app.get('/export', async (c) => {
       where i.merged_into is null
       group by i.id order by i.created_at, i.id`);
   const looks = (await myLooks()).map(({ thumb: _t, mask: _m, ...look }) => look);
-  return c.json({ app: 'Worn', version: 5, savedAt: new Date().toISOString(), items: rows, ...(await plans()), style: await myStyle(), looks } satisfies Backup);
+  return c.json({ app: 'Worn', version: 6, savedAt: new Date().toISOString(), items: rows, ...(await plans()), style: await myStyle(), looks } satisfies Backup);
 });
 
 // Reads one item from a backup, or gives null if anything about it is not as expected.
@@ -722,7 +724,7 @@ function readItem(v: unknown): BackupItem | null {
   const replaced = i.photos.map((p) => p?.replaces).filter(Boolean);
   if (ids.size !== i.photos.length || new Set(replaced).size !== replaced.length || !ids.has(i.mainPhotoId)) return null;
   for (const p of i.photos) {
-    if (!isUuid(p?.id) || !date(p.createdAt) || !['garment', 'label'].includes(p.kind) || typeof p.cutout !== 'boolean') return null;
+    if (!isUuid(p?.id) || !date(p.createdAt) || !['garment', 'label', 'open'].includes(p.kind) || typeof p.cutout !== 'boolean') return null;
     if (p.replaces !== null && (!ids.has(p.replaces) || p.replaces === p.id)) return null;
   }
   // Each photo must lead back from a current one, which rules out loops.

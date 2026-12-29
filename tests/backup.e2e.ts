@@ -86,6 +86,7 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   const grouped = (await dev.saved()).items.find((i) => i.id === ids[0])!;
   await dev.post(`/photos/${grouped.photos[1].id}/main`, {});
   await dev.post(`/photos/${grouped.photos[2].id}/kind`, { kind: 'label' });
+  await dev.post(`/photos/${grouped.photos[0].id}/kind`, { kind: 'open' });
   const [outfit, trip] = [crypto.randomUUID(), crypto.randomUUID()];
   await dev.post('/outfits/save', { id: outfit, name: 'Première', itemIds: [ids[4], ids[0]] });
   await dev.post('/trips/save', { id: trip, destination: 'Québec', startDate: '2027-01-02', endDate: null, outfitIds: [outfit], itemIds: [ids[3], ids[5]] });

@@ -6,7 +6,7 @@ import type { Closet, Item, Photo } from './api';
 import { fit } from './cutout';
 
 // Big enough to show a pattern, a fabric's texture, or small print, and small enough to cost almost nothing.
-const SIDE = { garment: 1120, label: 1400 };
+const SIDE = { garment: 1120, open: 1120, label: 1400 };
 const AT_ONCE = 3;
 
 export const waitingForReview = (closet: Closet) => closet.items.filter((i) => !i.type && !i.archived);

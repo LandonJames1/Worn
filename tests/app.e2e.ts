@@ -755,6 +755,61 @@ test('an outfit is shown as worn, with the jacket on or off', async ({ page, req
   await page.screenshot({ path: 'test-results/outfit-list.png' });
 });
 
+test('a shirt with an open photo can be shown open or closed over a T-shirt', async ({ page, request }) => {
+  await signIn(page);
+  const make = (kind: string) => page.evaluate((k) => {
+    const c = document.createElement('canvas');
+    c.width = 900; c.height = 1200;
+    const x = c.getContext('2d')!;
+    x.fillStyle = { tee: '#f00', jeans: '#00f' }[k] ?? '#0a0';
+    if (k === 'open') { x.fillRect(150, 200, 200, 800); x.fillRect(550, 200, 200, 800); } else x.fillRect(200, 200, 500, 800);
+    return c.toDataURL('image/png').split(',')[1];
+  }, kind).then((b) => ({ name: `${kind}.png`, mimeType: 'image/png', buffer: Buffer.from(b, 'base64') }));
+  // One at a time, so each item is known.
+  const headers = { authorization: `Bearer ${token}` };
+  const load = async () => (await (await request.get(`${api}/items`, { headers })).json()).items as { id: string; photos: { id: string }[] }[];
+  const ids: Record<string, string> = {};
+  for (const [kind, type] of [['tee', 'T-shirt'], ['jeans', 'Jeans'], ['shirt', 'Shirt']]) {
+    await pick(page).setInputFiles(await make(kind));
+    await expect.poll(async () => (await load()).length, { timeout: 20_000 }).toBe(Object.keys(ids).length + 1);
+    ids[kind] = (await load()).find((i) => !Object.values(ids).includes(i.id))!.id;
+    await request.post(`${api}/items/details`, { headers, data: { itemIds: [ids[kind]], set: { type } } });
+    await page.reload();
+    await expect(tab(page, 'Chat')).toBeVisible();
+  }
+  const outfit = crypto.randomUUID();
+  await request.post(`${api}/outfits/save`, { headers, data: { id: outfit, name: 'Layered', itemIds: Object.values(ids) } });
+  await page.goto(`#/outfit/${outfit}`);
+  await page.reload();
+  await expect(page.locator('.worn .figure img')).toHaveCount(3);
+  await expect(page.locator('.opens')).toHaveCount(0);
+
+  // Add the open photo to the shirt.
+  await page.goto(`#/item/${ids.shirt}`);
+  const chooser = page.waitForEvent('filechooser');
+  await photoAction(page, 'Add photos');
+  await (await chooser).setFiles(await make('open'));
+  await page.getByRole('button', { name: 'Photo 2', exact: true }).click({ timeout: 20_000 });
+  await photoAction(page, 'This is the open photo');
+  await expect(page.getByRole('button', { name: 'Photo 2, open' })).toBeVisible();
+  await expect(page.locator('.tag')).toHaveText('Open');
+
+  await page.goto(`#/outfit/${outfit}`);
+  const middle = () => pixel(page, `.worn [data-piece="${ids.shirt}"]`, .5, .4);
+  const spot = (k: string) => page.locator(`.worn [data-piece="${ids[k]}"]`).boundingBox();
+  await expect(page.getByRole('button', { name: 'Close shirt' })).toBeVisible();
+  await expect.poll(async () => near(await middle(), [255, 0, 0]), { timeout: 10_000 }).toBe(true);
+  const before = [await spot('tee'), await spot('jeans')];
+  await page.waitForTimeout(2000);
+  await page.screenshot({ path: 'test-results/shirt-open.png' });
+  await page.getByRole('button', { name: 'Close shirt' }).click();
+  await expect.poll(async () => near(await middle(), [0, 170, 0]), { timeout: 10_000 }).toBe(true);
+  expect([await spot('tee'), await spot('jeans')]).toEqual(before);
+  await page.screenshot({ path: 'test-results/shirt-closed.png' });
+  await page.getByRole('button', { name: 'Open shirt' }).click();
+  await expect.poll(async () => near(await middle(), [255, 0, 0]), { timeout: 10_000 }).toBe(true);
+});
+
 test('an outfit in the chat has a jacket button in its corner and a row of its pieces', async ({ browser, request }) => {
   // The answer is made up here, and a service worker would hide the question from the test.
   const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();

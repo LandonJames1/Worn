@@ -71,7 +71,9 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 /* The whole outfit fits on the screen at once. */
 .worn .framed { width: min(100%, 40dvh); margin: auto; }
 .framed { position: relative; }
-.jacket { position: absolute; top: 8px; right: 8px; min-height: 44px; padding: 0 14px; background: var(--bg); font-weight: 600; }
+.jacket, .opens { position: absolute; top: 8px; right: 8px; }
+.opens { right: auto; left: 8px; display: grid; justify-items: start; gap: 8px; }
+.jacket, .opens button { min-height: 44px; padding: 0 10px; background: var(--bg); font-weight: 600; }
 .dressing { display: grid; grid-template-columns: 38% 1fr; align-items: start; padding: 8px 0 6px 16px; }
 .dressing .strip { padding-top: 0; }
 .chosen .stage { flex-basis: 52px; width: 52px; }

@@ -4,8 +4,10 @@ import { groupOfType } from './lists';
 export type Shape = { width: number; height: number; sides?: number[] };
 // width and height are of the garment itself, without the empty space around it. Only the proportions matter.
 // sides is how far it reaches from its middle at even steps from top to bottom, as a part of its width, so at most about 0.5.
-export type Piece = { id: string; type: string | null; shape: Shape };
-export type Spot = { id: string; x: number; y: number; width: number; height: number };
+// open is its shape in the photo that shows it worn open, if there is one.
+export type Piece = { id: string; type: string | null; shape: Shape; open?: Shape };
+// open means the spot is for the open photo.
+export type Spot = { id: string; x: number; y: number; width: number; height: number; open?: boolean };
 export type Figure = { width: number; height: number; spots: Spot[] };
 
 // How long each type is, and the widest it can be, so that something folded or lying on its side does not become huge.
@@ -22,6 +24,12 @@ const EDGE = 2.5;
 export const isLayer = (type: string | null) => groupOfType(type) === 'Layers';
 // Taking the jacket off only makes sense when there is something under it.
 export const hasJacket = (types: (string | null)[]) => types.some(isLayer) && types.some((t) => groupOfType(t) === 'Tops');
+
+// Pieces that can be worn open. A T-shirt has nothing to undo.
+export const canOpen = (type: string | null) => type !== 'T-shirt' && (groupOfType(type) === 'Tops' || isLayer(type));
+// The pieces of this outfit that can be shown open, outermost first. There has to be something under them, or the gap would show nobody.
+export const openable = <P extends { type: string | null; open?: unknown }>(pieces: P[]) =>
+  [...TOPS, ...LAYERS].map((t) => pieces.find((p) => p.type === t)).filter((p) => !!p).filter((p, i) => i > 0 && !!p.open && canOpen(p.type)).reverse();
 
 const grow = (s: Shape, by: number): Shape => ({ ...s, width: s.width * by, height: s.height * by });
 
@@ -56,12 +64,17 @@ function within(inner: [Piece, Shape], outer: [Piece, Shape], least: number) {
 }
 
 // The first spot is at the back. Taking the jacket off leaves everything else where it was. Only what
-// is under a jacket is drawn smaller if it would stick out.
-export function arrange(pieces: Piece[], jacket = true): Figure {
+// is under a jacket is drawn smaller if it would stick out. A piece is shown open unless it is in shut.
+// Opening or closing one moves nothing else, so its closed shape decides the sizes, and there is always room for both.
+export function arrange(pieces: Piece[], jacket = true, shut: ReadonlySet<string> = new Set()): Figure {
+  const opens = new Map(openable(pieces).map((p) => [p.id, p.open!]));
+  // The open photo is of the same garment, so it is drawn at the same height, from the same place.
+  const opened = (p: { id: string; height: number }) => { const o = opens.get(p.id); return o && grow(o, p.height / o.height); };
+  const widest = (id: string, s: Shape) => Math.max(s.width, opened({ id, height: s.height })?.width ?? 0);
   // Length is measured from the shoulders, so a hood does not make the rest of the garment smaller.
   const size = ({ type, shape }: Piece): Shape => {
-    const [length, widest] = SIZES[type ?? ''] ?? [SIDE, SIDE];
-    return grow(shape, Math.min(length / (shape.height * (1 - collar(type, shape))), widest / shape.width));
+    const [length, across] = SIZES[type ?? ''] ?? [SIDE, SIDE];
+    return grow(shape, Math.min(length / (shape.height * (1 - collar(type, shape))), across / shape.width));
   };
   // One of each kind is worn. A second pair of shoes, for example, goes beside the outfit, so nothing is ever hidden behind its twin.
   const worn = new Map<string, Piece>();
@@ -81,7 +94,7 @@ export function arrange(pieces: Piece[], jacket = true): Figure {
     const p = worn.get(type);
     if (!p) continue;
     let s = size(p);
-    const under = Math.max(0, ...upper.map(([, u]) => u.width));
+    const under = Math.max(0, ...upper.map(([q, u]) => widest(q.id, u)));
     // A jacket has to cover what is under it. Cuts differ, so this meets halfway between the right length and the right width.
     if (isLayer(type) && under) {
       const wider = under * 1.08 / s.width;
@@ -93,8 +106,11 @@ export function arrange(pieces: Piece[], jacket = true): Figure {
     const out: [Piece, Shape][] = [];
     for (const one of [...list].reverse()) {
       const over = out[0];
-      // Under a sweater, only the collar shows. Under a jacket that is open, a top still has to reach the pants.
-      out.unshift(over ? [one[0], grow(one[1], within(one, over, isLayer(over[0].type) ? .74 : .55))] : one);
+      if (!over) { out.unshift(one); continue; }
+      // Under a sweater, only the collar shows. Under something open, a top still has to reach the pants.
+      const least = isLayer(over[0].type) || opens.has(over[0].id) ? .74 : .55;
+      const wide = opened({ id: one[0].id, height: one[1].height });
+      out.unshift([one[0], grow(one[1], Math.min(within(one, over, least), wide ? within([one[0], wide], over, least) : 1))]);
     }
     return out;
   };
@@ -102,7 +118,9 @@ export function arrange(pieces: Piece[], jacket = true): Figure {
   const [dressed, bare] = [drawn(upper), drawn(tops)];
   const falls = ([p, s]: [Piece, Shape]) => s.height * (1 - collar(p.type, s));
   const last = tops.length ? dressed[tops.length - 1] : dressed[0];
-  const waist = last ? Math.min(WAIST, falls(last) - 2) : 0;
+  let waist = last ? Math.min(WAIST, falls(last) - 2) : 0;
+  // What shows through an open top has to reach the pants too.
+  for (let i = tops.length - 1; i > 0 && opens.has(dressed[i][0].id); i--) waist = Math.min(waist, falls(dressed[i - 1]) - 1);
   const [bottoms, shoes, hat] = [worn.get('Bottoms'), worn.get('Shoes'), worn.get('Hat')];
   const legs = bottoms && size(bottoms);
   // Pants fall over the shoes. Under shorts there is a gap, where the leg would be.
@@ -134,13 +152,16 @@ export function arrange(pieces: Piece[], jacket = true): Figure {
       const { width, height } = grow(full, Math.min(1, (slot - 1) / full.height));
       const s = { width, height };
       const y = start + Math.floor(i / 2) * slot + (slot - s.height) / 2;
-      const near = Math.max(0, ...body.filter((b) => b.y < y + s.height && b.y + b.height > y).map((b) => b.width / 2));
+      const near = Math.max(0, ...body.filter((b) => b.y < y + s.height && b.y + b.height > y).map((b) => widest(b.id, b) / 2));
       spots.push({ id: p.id, x: i % 2 ? -near - 1.5 - s.width : near + 1.5, y, ...s });
     });
   }
 
   // The frame is 3 by 4, like every photo in the app, and always holds every piece whole.
-  const room = [...spots, ...without.values()];
+  const room = [...spots, ...[...without].map(([id, s]) => ({ id, ...s }))].map((s) => {
+    const extra = (widest(s.id, s) - s.width) / 2;
+    return { ...s, x: s.x - extra, width: s.width + extra * 2 };
+  });
   top = Math.min(0, ...room.map((s) => s.y));
   bottom = Math.max(1, ...room.map((s) => s.y + s.height));
   const [left, right] = [Math.min(...room.map((s) => s.x)), Math.max(...room.map((s) => s.x + s.width))];
@@ -152,7 +173,9 @@ export function arrange(pieces: Piece[], jacket = true): Figure {
   return {
     width, height,
     spots: spots.filter((s) => jacket || !s.layer).map(({ layer, ...s }) => {
-      const now = jacket ? s : { ...s, ...without.get(s.id) };
+      const closed = jacket ? s : { ...s, ...without.get(s.id) };
+      const wide = shut.has(s.id) ? undefined : opened(closed);
+      const now = wide ? { ...closed, x: -wide.width / 2, width: wide.width, open: true } : closed;
       return { ...now, x: now.x - middle + width / 2, y: now.y + dy };
     }),
   };

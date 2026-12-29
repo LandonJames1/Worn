@@ -241,6 +241,26 @@ test('a label never becomes the main photo while there is another', async () => 
   expect((await itemOf(a)).mainPhotoId).toBe(a);
 }, 40_000);
 
+test('one photo can show a piece open, and it is never the main photo', async () => {
+  const a = await upload();
+  const itemId = (await itemOf(a)).id;
+  const kind = async (id: string, k: string) => (await call(`/photos/${id}/kind`, { kind: k })).status;
+  expect(await kind(a, 'open')).toBe(409);
+  expect(await kind(a, 'other')).toBe(400);
+  const [b, c] = [await upload({ itemId }), await upload({ itemId })];
+  expect(await kind(a, 'open')).toBe(200);
+  expect(await shape(a)).toEqual({ main: b, photos: [[a, 'open'], [b, 'garment'], [c, 'garment']] });
+  expect((await call(`/photos/${a}/main`, {})).status).toBe(404);
+  // Marking another one takes over from the first.
+  expect(await kind(c, 'open')).toBe(200);
+  expect(await shape(a)).toEqual({ main: b, photos: [[a, 'garment'], [b, 'garment'], [c, 'open']] });
+  // A replacement is still the open photo.
+  const d = await upload({ replaces: c });
+  expect((await shape(a)).photos[2]).toEqual([d, 'open', c]);
+  await call('/delete', { photoIds: [a, b] });
+  expect((await itemOf(d)).mainPhotoId).toBe(d);
+}, 40_000);
+
 test('archived items are kept unchanged until restored', async () => {
   const a = await upload();
   const { id } = await itemOf(a);

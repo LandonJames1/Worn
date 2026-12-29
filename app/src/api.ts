@@ -10,7 +10,7 @@ const BASE = import.meta.env.BASE_URL;
 const TOKEN_KEY = `worn-token:${BASE}`;
 const PHOTO_CACHE = `worn-photos-2:${BASE}`;
 
-export type Version = { id: string; kind: 'garment' | 'label'; width: number | null; height: number | null; thumbUrl: string; thumbMaskUrl: string | null };
+export type Version = { id: string; kind: 'garment' | 'label' | 'open'; width: number | null; height: number | null; thumbUrl: string; thumbMaskUrl: string | null };
 // Anything that can be shown as a photo.
 export type Shown = Omit<Version, 'kind'>;
 // A photo of an outfit the owner likes. It is not part of the closet.

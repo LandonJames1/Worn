@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { arrange, hasJacket } from '../../shared/figure';
+import { arrange, hasJacket, isLayer, openable } from '../../shared/figure';
 import { loadThumb } from './api';
 import type { Item, Shown } from './api';
 import { likelyType } from './suggest';
-import { Thumb, mainPhoto, useNear } from './ui';
+import { Thumb, mainPhoto, openPhoto, useNear } from './ui';
 
 // Where the garment is within its photo. The rest of a cutout is see-through, and the photo itself is never changed.
 type Outline = { across: number; down: number; x: number; y: number; width: number; height: number; sides?: number[] };
@@ -57,11 +57,16 @@ function outline(photo: Shown) {
   return found;
 }
 
+// Which pieces of an outfit can be shown open or closed, outermost first.
+const withOpen = (items: Item[]) => openable(items.map((i) => ({ id: i.id, type: likelyType(i), open: openPhoto(i) })));
+
 // The clothes of an outfit in one picture, as if worn.
-export function Figure({ items, jacket = true }: { items: Item[]; jacket?: boolean }) {
+// shut lists the pieces to show closed. The rest are open if they can be.
+export function Figure({ items, jacket = true, shut }: { items: Item[]; jacket?: boolean; shut?: ReadonlySet<string> }) {
   const [box, near] = useNear();
   const [outlines, setOutlines] = useState<Map<string, Outline>>(new Map());
-  const photos = items.map(mainPhoto);
+  const canBeOpen = new Set(withOpen(items).map((p) => p.id));
+  const photos = items.flatMap((i) => (canBeOpen.has(i.id) ? [mainPhoto(i), openPhoto(i)!] : [mainPhoto(i)]));
   const key = photos.map((p) => p.id).join();
   useEffect(() => {
     if (!near) return;
@@ -72,11 +77,14 @@ export function Figure({ items, jacket = true }: { items: Item[]; jacket?: boole
     return () => { gone = true; };
   }, [near, key]);
   const ready = photos.every((p) => outlines.has(p.id));
-  const figure = ready ? arrange(items.map((i) => ({ id: i.id, type: likelyType(i), shape: outlines.get(mainPhoto(i).id)! })), jacket) : null;
+  const figure = ready ? arrange(items.map((i) => ({
+    id: i.id, type: likelyType(i), shape: outlines.get(mainPhoto(i).id)!, open: canBeOpen.has(i.id) ? outlines.get(openPhoto(i)!.id) : undefined,
+  })), jacket, shut) : null;
   return (
     <span className="figure" ref={box}>
       {figure?.spots.map((s) => {
-        const photo = mainPhoto(items.find((i) => i.id === s.id)!);
+        const item = items.find((i) => i.id === s.id)!;
+        const photo = s.open ? openPhoto(item)! : mainPhoto(item);
         const o = outlines.get(photo.id)!;
         const scale = s.width / o.width;
         const [x, y] = [(n: number) => `${n / figure.width * 100}%`, (n: number) => `${n / figure.height * 100}%`];
@@ -87,12 +95,19 @@ export function Figure({ items, jacket = true }: { items: Item[]; jacket?: boole
 }
 
 // A large picture of an outfit. If it has a jacket over something, a button in the corner takes it off or puts it back on.
-// The button says what a tap does.
+// Pieces with an open photo have a button in the other corner. Each button says what a tap does.
 export function WornPicture({ items }: { items: Item[] }) {
   const [on, setOn] = useState(true);
+  const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  const pieces = withOpen(items).filter((p) => on || !isLayer(p.type));
+  // Nothing under a closed piece can be seen, so it gets no button until that one is opened.
+  const closed = pieces.findIndex((p) => shut.has(p.id));
+  const buttons = closed < 0 ? pieces : pieces.slice(0, closed + 1);
+  const flip = (id: string) => setShut((now) => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next; });
   return (
     <div className="framed">
-      <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={on} /></span>
+      <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={on} shut={shut} /></span>
+      {buttons.length > 0 && <div className="opens">{buttons.map((p) => <button key={p.id} onClick={() => flip(p.id)}>{shut.has(p.id) ? 'Open' : 'Close'} {p.type!.toLowerCase()}</button>)}</div>}
       {hasJacket(items.map(likelyType)) && <button className="jacket" onClick={() => setOn(!on)}>{on ? 'Jacket off' : 'Jacket on'}</button>}
     </div>
   );
