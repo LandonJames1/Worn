@@ -236,6 +236,9 @@ dialog::backdrop { background: #0009; }
 .look h2 { font: 400 1.75rem/1.1 var(--display); letter-spacing: -.01em; }
 .look p { padding: 6px 0 12px; color: var(--soft); }
 .look .grid { padding: 0; }
+.look h3 { padding: 16px 0 8px; font-size: 1rem; font-weight: 600; }
+.caption .price { display: block; color: var(--ink); font-weight: 600; }
+.look a .caption b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .look .main, .look .button { display: grid; place-items: center; width: 100%; min-height: 50px; font-weight: 600; }
 .look .button { background: var(--fill); }
 .ask { position: fixed; z-index: 5; inset: auto 0 calc(60px + var(--safe-b)); display: flex; align-items: flex-end; gap: 8px; max-width: 720px; margin: auto; padding: 10px 16px; background: var(--bg); }

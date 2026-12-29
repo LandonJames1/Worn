@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatAnswer, ChatCard, ChatMessage } from '../shared/chat';
-import { PER_SHEET } from '../shared/chat';
+import { MOST_SEARCH, PER_SHEET } from '../shared/chat';
 import { ABOUT, ABOUT_NAMES, LOOKS_PER_SHEET, MOST_NOTE } from '../shared/style';
 import type { Style } from '../shared/style';
 import type { Outfit, Trip } from '../shared/plans';
@@ -55,7 +55,11 @@ Planning a trip
 - When they change a plan that is not saved yet, give the whole new plan. trip is null in every answer that is not a trip plan.
 
 What is missing
-- Suggest the few pieces that would make the most new outfits with what they already own. Be specific about type, color, and cut, and name pieces they own that each would go with. Do not recommend brands, stores, or prices. Say so if they do not need anything.
+- Suggest the few pieces that would make the most new outfits with what they already own. Be specific about type, color, and cut, and name pieces they own that each would go with. Say so if they do not need anything.
+- Put each piece to buy in buy, up to 3, best first, whenever you suggest one, also when a trip or a look they like needs it. buy is empty in every other answer. Do not repeat a piece from an earlier answer unless they ask about it.
+- name is what it is, in 2 to 5 words, such as Navy Unstructured Blazer. note is one sentence on why it helps. items are the numbers of 1 to 6 pieces they own that it goes with, so do not add a card for those.
+- search is 3 to 8 words for finding it in a store: who it is for if you can tell from their clothes, such as men's, then color, material, cut, and type. Never put anything personal in it, such as their size, height, or city.
+- The app has a button that finds photos of it in stores. You do not see those, so never describe them, and do not name brands, stores, or prices yourself.
 
 What to let go of
 - Look for pieces that do the same job. Name the ones that overlap, and say which to keep and why. You cannot know what is worn or loved, so leave the decision to them. Do not call something a duplicate only because the type and color match.
@@ -68,7 +72,7 @@ How to answer
 - You can only suggest. The owner saves outfits and trips with a button, and archives or deletes clothes themselves. Never say that you saved, changed, or will remember something.`;
 
 const SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['reply', 'cards', 'trip', 'remember'],
+  type: 'object', additionalProperties: false, required: ['reply', 'cards', 'trip', 'remember', 'buy'],
   properties: {
     reply: { type: 'string' },
     cards: {
@@ -88,12 +92,20 @@ const SCHEMA = {
       }],
     },
     remember: { type: ['string', 'null'] },
+    buy: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['name', 'note', 'search', 'items'],
+        properties: { name: { type: 'string' }, note: { type: 'string' }, search: { type: 'string' }, items: { type: 'array', items: { type: 'integer' } } },
+      },
+    },
   },
 };
 type Said = {
   reply: string; cards: { kind: ChatCard['kind']; name: string; items: number[]; note: string }[];
   trip: { saved: number | null; destination: string; start: string | null; end: string | null; extras: number[] } | null;
   remember: string | null;
+  buy: { name: string; note: string; search: string; items: number[] }[];
 };
 const WEATHER: Anthropic.Tool = {
   name: 'weather', strict: true,
@@ -140,6 +152,7 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
       reply: m.text, cards: m.cards.map((c) => ({ kind: c.kind, name: c.name, items: numbers(c.itemIds), note: c.note })),
       trip: m.trip && { saved: trips.findIndex((t) => t.id === m.trip!.tripId) + 1 || null, destination: m.trip.destination, start: m.trip.startDate, end: m.trip.endDate, extras: numbers(m.trip.itemIds) },
       remember: m.remember,
+      buy: m.buy.map((b) => ({ name: b.name, note: b.note, search: b.search, items: numbers(b.itemIds) })),
     } satisfies Said) }
     : { role: 'user', content: [...(i === 0 ? closet : []), ...(i === recent.length - 1 ? [{ type: 'text' as const, text: now }] : []), { type: 'text', text: m.text }] }));
 
@@ -197,6 +210,8 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
       ? { tripId: old?.id ?? null, destination, startDate: old ? old.startDate : right ? t.start || null : null, endDate: old ? old.endDate : right ? t.end || null : null, itemIds: extras } : null;
     const line = said.remember?.replace(/\s+/g, ' ').trim() ?? '';
     const remember = line && line.length <= MOST_NOTE && !style.preferences?.toLowerCase().includes(line.toLowerCase()) ? line : null;
-    return text || cards.length ? { answer: { text, cards, trip, remember }, refused: false } : none;
+    const buy = (said.buy ?? []).map((b) => ({ name: b.name.trim().slice(0, 80), note: b.note.trim(), search: b.search.replace(/\s+/g, ' ').trim().slice(0, MOST_SEARCH), itemIds: pieces(b.items) }))
+      .filter((b) => b.name && b.search).slice(0, 3);
+    return text || cards.length || buy.length ? { answer: { text, cards, trip, remember, buy }, refused: false } : none;
   } catch { return none; }
 }

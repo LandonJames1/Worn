@@ -786,6 +786,83 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('worn-city')))).toEqual([]);
 });
 
+test('see photos of something the chat suggests buying', async ({ browser }) => {
+  test.setTimeout(60_000);
+  // The service worker would hide the made-up stores below.
+  const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 1, 'cutout'));
+  await uploaded(page, 1);
+  // Stands in for the stores' photos, a wide and a tall one. One store refuses.
+  const pictures = await page.evaluate(() => [[900, 300], [300, 900]].map(([w, h]) => {
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [w, h];
+    const x = c.getContext('2d')!;
+    x.fillStyle = 'navy';
+    x.fillRect(0, 0, w, h);
+    return c.toDataURL('image/jpeg').split(',')[1];
+  }));
+  const asked: { url: string; referer?: string }[] = [];
+  await page.route(/\.example\/photos\//, (route) => {
+    const url = route.request().url();
+    asked.push({ url, referer: route.request().headers().referer });
+    return url.includes('broken') ? route.fulfill({ status: 403 }) : route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(pictures[url.includes('/1.') ? 0 : 1], 'base64') });
+  });
+  const searches: { search: string }[] = [];
+  let fail = true;
+  await page.route('**/products', (route) => {
+    if (route.request().method() === 'POST') searches.push(route.request().postDataJSON());
+    if (!fail || route.request().method() !== 'POST') return route.fallback();
+    fail = false;
+    return route.abort();
+  });
+  await tab(page, 'Chat').click();
+  await page.getByLabel('Message', { exact: true }).fill('What should I buy? fake:buy');
+  await page.getByRole('button', { name: 'Send' }).click();
+  const buy = page.getByRole('region', { name: 'Navy Blazer' });
+  await expect(buy.getByText('It dresses up your jeans.')).toBeVisible();
+  await expect(buy.getByRole('heading', { name: 'Goes with' })).toBeVisible();
+  await expect(buy.locator('button.tile')).toHaveCount(1);
+  // Nothing is looked up, or paid for, before the tap. A failure can be tried again.
+  expect(searches).toEqual([]);
+  await buy.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/buy-before.png' });
+  await buy.getByRole('button', { name: 'Show photos' }).click();
+  await expect(page.locator('.toast')).toBeVisible();
+  await buy.getByRole('button', { name: 'Show photos' }).click();
+  // The store that refused is replaced by the next one.
+  const shops = buy.locator('a.tile');
+  await expect(shops).toHaveCount(3);
+  await expect(shops.nth(0)).toContainText('Navy Blazer');
+  await expect(shops.nth(0)).toContainText('shop.example');
+  await expect(shops.nth(0)).toContainText('$120');
+  await expect(shops.nth(1)).toContainText('Knit Blazer');
+  await expect(shops.nth(2)).toContainText('Wool Blazer');
+  await expect(shops.nth(2).locator('.price')).toHaveCount(0);
+  await expect(shops.nth(0)).toHaveAttribute('href', 'https://shop.example/blazer');
+  await expect(shops.nth(0)).toHaveAttribute('target', '_blank');
+  await expect(shops.nth(0)).toHaveAttribute('rel', 'noreferrer');
+  expect(asked.every((a) => !a.referer)).toBe(true);
+  // Photos are shown whole, inside their space and away from the edges.
+  await expect.poll(() => shops.locator('img').evaluateAll((all) => all.map((i) => (i as HTMLImageElement).naturalWidth))).toEqual([900, 300, 300]);
+  for (const img of await shops.locator('img').all()) {
+    expect(await img.evaluate((i) => getComputedStyle(i).objectFit)).toBe('contain');
+    const [r, stage] = [(await img.boundingBox())!, (await img.locator('xpath=ancestor::*[contains(@class,"stage")]').boundingBox())!];
+    expect(r.height).toBeGreaterThan(20);
+    expect(r.x).toBeGreaterThanOrEqual(Math.max(16, stage.x - 1));
+    expect(r.x + r.width).toBeLessThanOrEqual(Math.min(page.viewportSize()!.width - 16, stage.x + stage.width + 1));
+    expect(r.y + r.height).toBeLessThanOrEqual(stage.y + stage.height + 1);
+  }
+  await buy.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/buy.png' });
+  // The photos stay after looking around, so they are not paid for twice.
+  await tab(page, /Closet/).click();
+  await tab(page, 'Chat').click();
+  await expect(shops).toHaveCount(3);
+  await expect(buy.getByRole('button', { name: 'Show photos' })).toHaveCount(0);
+  expect(searches).toEqual([{ search: "men's navy blazer" }, { search: "men's navy blazer" }]);
+});
+
 test('plan a trip in the chat, save it, and add to it', async ({ browser, request }) => {
   // The service worker would answer before the made-up error below could.
   const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();

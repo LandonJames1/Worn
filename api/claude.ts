@@ -91,6 +91,7 @@ export function explain(e: unknown): { error: string; blank?: boolean } {
   const said = e.message.toLowerCase();
   if (e.status === 402 || said.includes('credit balance')) return { error: 'Your Claude account is out of credit. Everything else in the app still works.' };
   if (e.errorCode === 'enforced_spend_limit_reached' || said.includes('usage limits')) return { error: 'Your Claude account reached its spending limit. Everything else in the app still works.' };
+  if (e.status === 400 && said.includes('web search') && said.includes('not enabled')) return { error: 'Web search is turned off in your Claude account.' };
   if (e.status === 401 || e.status === 403) return { error: 'Claude did not accept the key. It may have been deleted or typed wrong.' };
   if (e.status === 400 && said.includes('image')) return { error: 'Claude could not read this photo', blank: true };
   return { error: 'Claude is not responding. Try again in a minute.' };

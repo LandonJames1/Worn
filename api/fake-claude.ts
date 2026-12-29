@@ -1,3 +1,5 @@
+import { FAKE_PAGES } from './fake-shop';
+
 // Stands in for Claude in automated tests only. The photo's own bytes choose the answer: "fake:credit" inside a photo
 // gives the error for an account without credit, and so on. Any other garment is a boxy navy and white striped shirt.
 const errors: Record<string, [number, string, string]> = {
@@ -7,6 +9,23 @@ const errors: Record<string, [number, string, string]> = {
 };
 const json = (status: number, value: unknown) =>
   new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', 'x-should-retry': 'false' } });
+
+// A web search. "fake:haiku" is refused for the cheapest model, as if it could not search.
+function fakeSearch(body: { model: string; messages: { content: string }[] }) {
+  const words = body.messages[0].content;
+  const asked = words.match(/fake:(\w+)/)?.[1] ?? '';
+  const refuse = (message: string) => json(400, { type: 'error', error: { type: 'invalid_request_error', message } });
+  if (asked === 'off') return refuse('Web search is not enabled for this organization.');
+  if (asked === 'haiku' && body.model.includes('haiku')) return refuse('This model does not support the tool web_search_20250305.');
+  if (errors[asked]) return json(errors[asked][0], { type: 'error', error: { type: errors[asked][1], message: errors[asked][2] } });
+  const results = asked === 'nothing' ? [] : FAKE_PAGES.map((url) => ({ type: 'web_search_result', url, title: 'x', encrypted_content: 'x', page_age: null }));
+  return json(200, {
+    id: 'msg_fake', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null,
+    content: [{ type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: words } },
+      { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_1', content: asked === 'busy' ? { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } : results }, { type: 'text', text: 'Done' }],
+    usage: { input_tokens: 10_000, output_tokens: 100, server_tool_use: { web_search_requests: asked === 'busy' ? 0 : 1 } },
+  });
+}
 
 // In the chat, the words of the last message choose the answer. The reply says what Claude was given, so tests can check it.
 type Block = { type: string; text?: string; cache_control?: object };
@@ -41,6 +60,7 @@ async function fakeChat(body: { model: string; messages: { role: string; content
       { kind: 'items', name: 'Not Real', items: [999], note: 'Made up.' },
     ].filter((c) => !looked || c.kind === 'outfit'),
     trip: looked ? { saved: saved ? Number(saved) : null, destination: city, start, end, extras: [3, 1, 999] } : null,
+    buy: asked === 'buy' ? [{ name: 'Navy Blazer', note: 'It dresses up your jeans.', search: " men's navy  blazer ", items: [1, 999] }, { name: 'Nothing', note: '', search: ' ', items: [] }] : [],
     remember: asked === 'remember' ? ' I never  wear yellow ' : null,
   };
   return json(200, {
@@ -53,6 +73,7 @@ async function fakeChat(body: { model: string; messages: { role: string; content
 
 export const fakeClaude: typeof fetch = async (_url, init) => {
   const body = JSON.parse(String(init?.body));
+  if (body.tools?.[0]?.name === 'web_search') return fakeSearch(body);
   if (body.model !== 'claude-haiku-5-5') return fakeChat(body);
   const image = Buffer.from(body.messages[0].content[0].source.data, 'base64').toString('latin1');
   const asked = image.match(/fake:(\w+)/)?.[1] ?? '';

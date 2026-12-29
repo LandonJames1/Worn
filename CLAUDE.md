@@ -20,6 +20,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
   2. Weather: built 2026-12-28, waiting for the owner to test. They could not test part 1 yet and said to continue. The owner picks their city in Settings, and each chat message then includes the 16-day forecast from Open-Meteo.
   3. Trips planned by Claude: built 2026-12-28, waiting for the owner to test. The plan is outfits plus extra pieces, saved with one button, and the existing packing list follows from it.
 - My style, approved 2026-12-29: built, waiting for the owner to test. About me, preferences, and photos of outfits they like, all used by the chat. Tested only with made-up answers.
+- Photos of things to buy, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up searches and a few real store pages, but not with Claude's real web search, so whether Claude Haiku 5.5 may use it and what it costs are not checked yet.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -46,6 +47,9 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Outfit photos come from the camera roll. There is no Pinterest connection.
 - When the owner says something lasting about their taste in the chat, Claude offers a button that adds it to their preferences. Nothing is added without a tap.
 - My style is included in backups.
+- When Claude suggests buying something in the chat, a Show photos button under it finds up to 3 real examples from stores, with the store's name, and the price when the store lists it. Tapping one opens the store. Nothing is looked up, or paid for, until the tap.
+- Those photos are found with Claude's own web search, on the same key. The owner does not want another service, account, or key added.
+- The owner dislikes using an outside weather service. Open-Meteo stays for now, but it has to be changed later. One option is Claude's web search, at about 1 to 3 cents a lookup and less exact. Ask before choosing.
 - Long-term goal: the app should help me dress better, not just track my closet.
 - Brand and size are optional. I may add them later.
 - A label photo is optional and can be added any time. I type in any label details myself.
@@ -199,6 +203,8 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Chat: the phone draws every piece that is not archived on numbered sheets, 20 to a sheet, from the thumbnails it already has, and sends them with each message. The server adds the details and saved outfits, and drops any piece Claude names that is not in the closet. The sheets are reused by Claude at a lower price for 5 minutes, so the first message of a chat costs the most. Nothing about a chat is stored except its cost.
 - An iPhone may give up on a request that is silent for a minute, so `/chat` sends spaces while Claude thinks. This means its errors arrive as `error` in a normal answer.
 - Weather: Open-Meteo is free for personal use, needs no key, and asks for a link next to its data, which is in Settings. The server asks it, so it is only ever sent a city. The city is kept on the phone and removed when signing out. If the forecast fails, the chat still works.
+- Show photos: `/products` sends Claude only a few search words, then opens each page it found and reads the photo, name, and price the store publishes for search engines. Pages that are not a single product are skipped. Each search costs 1 cent plus a little for reading. Haiku searches, and Sonnet takes over if Haiku is refused. Results are kept only while the chat is open.
+- Store pages come from a search, so the server only opens ordinary public https addresses and checks every redirect. Some stores refuse, and are skipped. The phone loads the photos straight from the stores, without saying where from. They are never saved.
 - Claude can look up the weather for any city and dates while it answers, up to 4 times per message. Days within about two weeks get the forecast. Later days get what those dates were like in the last three years, from Open-Meteo's past weather. Each lookup adds a turn, which costs extra.
 - Saving a trip plan for a trip that is already saved only adds to it. Its name, dates, and packed items stay.
 - Outfits they like are drawn 6 to a sheet, labeled "Look 1" and so on, and reused like the closet sheets. What is written in My style is sent fresh each time, so editing it does not make the closet cost full price again.

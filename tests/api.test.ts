@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/unknown'],
   ];
   await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -581,6 +581,40 @@ test('My style reaches the chat, holds its limits, and stays out of the closet',
   expect((await mine()).looks).toEqual([]);
   await call('/style', blank);
 }, 90_000);
+
+test('something to buy is suggested with search words, and photos are only looked up when asked', async () => {
+  const id = (await itemOf(await upload())).id;
+  const sheet = Buffer.from(jpeg).toString('base64');
+  type Answer = { text: string; spent: number; buy: { name: string; note: string; search: string; itemIds: string[] }[] };
+  const ask = async (...messages: object[]) => (await (await call('/chat', { itemIds: [id], sheets: [sheet], today: '2026-12-28', messages })).json()) as Answer;
+  const { buy, spent } = await ask({ role: 'user', text: 'fake:buy' });
+  // A piece that is not in the closet, and a suggestion with nothing to search for, are dropped.
+  expect(buy).toEqual([{ name: 'Navy Blazer', note: 'It dresses up your jeans.', search: "men's navy blazer", itemIds: [id] }]);
+  const again = await ask({ role: 'user', text: 'hi' }, { role: 'assistant', text: 'x', cards: [], buy }, { role: 'user', text: 'fake:echo' });
+  expect(JSON.parse(JSON.parse(again.text).before).buy).toEqual([{ name: 'Navy Blazer', note: 'It dresses up your jeans.', search: "men's navy blazer", items: [1] }]);
+  // An app that has not updated yet does not send this.
+  expect(JSON.parse(JSON.parse((await ask({ role: 'user', text: 'hi' }, { role: 'assistant', text: 'x', cards: [] }, { role: 'user', text: 'fake:echo' })).text).before).buy).toEqual([]);
+
+  type Found = { products: { name: string; store: string; price: string | null; url: string; photo: string }[]; spent: number };
+  const look = async (search: unknown) => { const res = await call('/products', { search }); return { status: res.status, ...(await res.json() as Found & { error?: string }) }; };
+  const found = await look(buy[0].search);
+  expect(found.products).toEqual([
+    { name: 'Navy Blazer', store: 'shop.example', price: '$120', url: 'https://shop.example/blazer', photo: 'https://shop.example/photos/1.jpg' },
+    { name: 'Broken Photo Blazer', store: 'other.example', price: null, url: 'https://other.example/coat', photo: 'https://other.example/photos/broken.jpg' },
+    { name: 'Knit Blazer', store: 'third.example', price: '$89.50', url: 'https://third.example/jacket', photo: 'https://third.example/photos/3.jpg' },
+    { name: 'Wool Blazer', store: 'fourth.example', price: null, url: 'https://fourth.example/jacket', photo: 'https://fourth.example/photos/4.jpg' },
+  ]);
+  expect(found.spent).toBeGreaterThan(spent);
+  // The next model takes over if the cheapest may not search. Its cost, and the search itself, are counted.
+  const other = await look('fake:haiku');
+  expect(other.products).toHaveLength(4);
+  expect(other.spent - found.spent).toBeGreaterThan(0.0309);
+  for (const nothing of ['fake:nothing', 'fake:busy']) expect(await look(nothing)).toMatchObject({ status: 200, products: [] });
+  expect(await look('fake:off')).toMatchObject({ status: 503, error: 'Web search is turned off in your Claude account.' });
+  expect((await look('fake:credit')).error).toContain('out of credit');
+  for (const bad of ['', '  ', 'x'.repeat(101), 5, null]) expect((await look(bad)).status).toBe(400);
+  await call('/delete', { photoIds: [], itemIds: [id] });
+}, 60_000);
 
 test('finding a city', async () => {
   const find = async (name: unknown) => { const r = await call('/places', { name }); return [r.status, ((await r.json()) as { places?: { name: string }[] }).places?.map((p) => p.name)]; };

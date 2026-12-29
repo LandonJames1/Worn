@@ -10,7 +10,8 @@ import type { Field, Suggestion } from '../shared/lists';
 import { MONTHLY_LIMIT_DOLLARS, NOTHING, VERSION, claudeReady, explain, suggestDetails } from './claude';
 import type { PhotoKind, Usage } from './claude';
 import { chat } from './chat';
-import { MOST_CHARS, MOST_SHEETS, PER_SHEET } from '../shared/chat';
+import { findProducts } from './products';
+import { MOST_CHARS, MOST_SEARCH, MOST_SHEETS, PER_SHEET } from '../shared/chat';
 import type { ChatMessage } from '../shared/chat';
 import { findPlaces, forecast } from './weather';
 import type { Place } from '../shared/weather';
@@ -785,7 +786,10 @@ function readChat(v: unknown): ChatMessage[] | null {
     const t = m.trip as Record<string, unknown> | null | undefined;
     const day = (d: unknown) => (typeof d === 'string' && isDay(d) ? d : null);
     const trip = t ? { tripId: isUuid(t.tripId) ? t.tripId : null, destination: text(t.destination).slice(0, 80), startDate: day(t.startDate), endDate: day(t.endDate), itemIds: idList(t.itemIds, 1000) ?? [] } : null;
-    return { role: 'assistant', text: said, cards, trip, remember: text(m.remember).slice(0, MOST_NOTE) || null };
+    const buy = (Array.isArray(m.buy) ? m.buy.slice(0, 3) as Record<string, unknown>[] : []).map((b) => ({
+      name: text(b?.name).slice(0, 80), note: text(b?.note).slice(0, 1000), search: text(b?.search).slice(0, MOST_SEARCH), itemIds: idList(b?.itemIds, 1000) ?? [],
+    }));
+    return { role: 'assistant', text: said, cards, trip, remember: text(m.remember).slice(0, MOST_NOTE) || null, buy };
   });
   return read.every((m) => m !== null) ? read : null;
 }
@@ -869,6 +873,22 @@ async function weatherAt(place: Place | null) {
     return `They live in ${place.name}. The forecast could not be loaded just now.`;
   }
 }
+
+// Real examples of something to buy, with photos from stores. Only the search words leave the app.
+app.post('/products', async (c) => {
+  const words = text((await readBody(c)).search).replace(/\s+/g, ' ');
+  if (!words || words.length > MOST_SEARCH) return fail(c, 400, 'Nothing to look for');
+  if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
+  if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Photos are paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
+  try {
+    const products = await findProducts(words, (u) => pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
+      ['products', u.model, u.input, u.output, u.dollars]));
+    return c.json({ products, spent: await spentThisMonth() });
+  } catch (e) {
+    console.warn('Product search failed:', e instanceof Error ? e.message : e);
+    return fail(c, 503, explain(e).error);
+  }
+});
 
 app.post('/chat', async (c) => {
   const body = await readBody(c);

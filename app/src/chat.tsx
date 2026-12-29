@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MOST_CHARS, MOST_SHEETS, PER_SHEET, SHEET } from '../../shared/chat';
-import type { ChatAnswer, ChatCard, ChatMessage, ChatTrip } from '../../shared/chat';
+import type { ChatAnswer, ChatBuy, ChatCard, ChatMessage, ChatTrip } from '../../shared/chat';
+import type { Product } from '../../shared/shop';
 import { LOOKS_PER_SHEET, LOOK_SHEET } from '../../shared/style';
 import type { Style } from '../../shared/style';
 import { api, loadThumb, savedPlace } from './api';
@@ -73,7 +74,7 @@ async function drawSheet(photos: (Shown | undefined)[], { across, width, height,
 
 type Card = ChatCard & { savedId?: string };
 // ids are chosen once per answer, so saving a trip again after a failure never makes a second copy.
-type Message = { role: 'user'; text: string } | { role: 'assistant'; text: string; cards: Card[]; trip: (ChatTrip & { newId: string; savedId?: string }) | null; ids: string[]; remember: string | null; remembered?: boolean };
+type Message = { role: 'user'; text: string } | { role: 'assistant'; text: string; cards: Card[]; trip: (ChatTrip & { newId: string; savedId?: string }) | null; ids: string[]; remember: string | null; remembered?: boolean; buy: (ChatBuy & { found?: Product[] })[] };
 type State = { messages: Message[]; draft: string; busy: boolean; error: string };
 const EMPTY: State = { messages: [], draft: '', busy: false, error: '' };
 
@@ -122,8 +123,8 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
       if (mine !== run.current) return;
       if (answer.spent !== undefined) update((c) => (c.ai ? { ...c, ai: { ...c.ai, spent: answer.spent! } } : c));
       if (answer.error || !answer.cards) throw new Error(answer.error ?? 'Claude did not finish its answer. Try again.');
-      const { text = '', cards, trip = null, remember = null } = answer;
-      change({ messages: [...messages, { role: 'assistant', text, cards, trip: trip && { ...trip, newId: crypto.randomUUID() }, ids: cards.map(() => crypto.randomUUID()), remember }], busy: false });
+      const { text = '', cards, trip = null, remember = null, buy = [] } = answer;
+      change({ messages: [...messages, { role: 'assistant', text, cards, trip: trip && { ...trip, newId: crypto.randomUUID() }, ids: cards.map(() => crypto.randomUUID()), remember, buy }], busy: false });
     } catch (e) {
       if (mine === run.current) change({ busy: false, error: message(e) });
     }
@@ -147,6 +148,9 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
     savedTrip: (at: number, savedId: string) => setState((s) => ({ ...s, messages: s.messages.map((m, i) => (
       i === at && m.role === 'assistant' && m.trip ? { ...m, trip: { ...m.trip, savedId } } : m)) })),
     remembered: (at: number) => setState((s) => ({ ...s, messages: s.messages.map((m, i) => (i === at && m.role === 'assistant' ? { ...m, remembered: true } : m)) })),
+    // The search is compared too, in case a new chat was started while it was looking.
+    found: (at: number, n: number, search: string, found: Product[]) => setState((s) => ({ ...s, messages: s.messages.map((m, i) => (
+      i === at && m.role === 'assistant' ? { ...m, buy: m.buy.map((b, x) => (x === n && b.search === search ? { ...b, found } : b)) } : m)) })),
     clear: () => {
       const was = state;
       const numbers = order.current;
@@ -192,6 +196,34 @@ function TripEnd({ trip, closet, offline, save }: { trip: NonNullable<Extract<Me
       {kept
         ? <a className="button" href={`#/trip/${trip.savedId}`}>Open saved trip</a>
         : <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? 'Saving…' : adds ? 'Add to saved trip' : 'Save trip'}</button>}
+    </section>
+  );
+}
+
+// Something to buy. Photos from stores cost a cent or so, so they are only looked up when asked for.
+function BuyView({ buy, closet, offline, look }: { buy: ChatBuy & { found?: Product[] }; closet: Closet; offline: boolean; look: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  // Some stores do not let their photos be shown elsewhere. The next one takes its place.
+  const [broken, setBroken] = useState<string[]>([]);
+  const shown = buy.found?.filter((p) => !broken.includes(p.photo)).slice(0, 3);
+  const goes = find(closet, buy.itemIds);
+  return (
+    <section className="look" aria-label={buy.name}>
+      <h2>{buy.name}</h2>
+      {buy.note && <p>{buy.note}</p>}
+      {!!shown?.length && (
+        <div className="grid cols3">
+          {shown.map((p) => (
+            <a key={p.photo} className="tile" href={p.url} target="_blank" rel="noreferrer">
+              <span className="stage"><span className="picture"><img src={p.photo} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setBroken((all) => [...all, p.photo])} /></span></span>
+              <span className="caption"><b>{p.name}</b><span>{p.store}</span>{p.price && <span className="price">{p.price}</span>}</span>
+            </a>
+          ))}
+        </div>
+      )}
+      {shown && !shown.length && <p role="status">No photos found</p>}
+      {!buy.found && <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await look(); setBusy(false); }}>{busy ? 'Looking…' : 'Show photos'}</button>}
+      {goes.length > 0 && <><h3>Goes with</h3><div className="grid cols3">{goes.map((i) => <Tile key={i.id} item={i} onClick={() => { location.hash = `#/item/${i.id}`; }} />)}</div></>}
     </section>
   );
 }
@@ -271,6 +303,13 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
       say({ text: 'Added to My style' });
     } catch (e) { say({ text: message(e) }); }
   };
+  const look = async (at: number, n: number, search: string) => {
+    try {
+      const { products, spent } = await api<{ products: Product[]; spent: number }>('/products', { search });
+      update((c) => (c.ai ? { ...c, ai: { ...c.ai, spent } } : c));
+      chat.found(at, n, search, products);
+    } catch (e) { say({ text: message(e) }); }
+  };
   const ready = !!closet.ai?.ready;
   return (
     <>
@@ -290,6 +329,7 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
               {m.trip && <h2 className="trip">{m.trip.destination}{(m.trip.startDate || m.trip.endDate) && <span>{dates(m.trip)}</span>}</h2>}
               {m.cards.map((card, n) => <CardView key={n} card={card} closet={closet} offline={offline} save={m.trip ? undefined : () => save(at, n, card)} />)}
               {m.trip && <TripEnd trip={m.trip} closet={closet} offline={offline} save={() => saveTrip(at, m)} />}
+              {m.buy.map((b, n) => <BuyView key={`buy ${n}`} buy={b} closet={closet} offline={offline} look={() => look(at, n, b.search)} />)}
               {m.remember && <Remember line={m.remember} done={m.remembered} offline={offline} save={() => remember(at, m.remember!)} />}
             </div>
           )))}
