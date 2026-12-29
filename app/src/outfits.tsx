@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { TEXT_LIMIT, groupOfType } from '../../shared/lists';
 import type { Outfit } from '../../shared/plans';
@@ -8,7 +8,7 @@ import { Browser, inCloset } from './closet';
 import type { Shared } from './closet';
 import { EVERYTHING, flip } from './filter';
 import { likelyType } from './suggest';
-import { Figure, JacketButton } from './figure';
+import { Figure, WornPicture } from './figure';
 import { QuickRow, Thumb, Tile, mainPhoto, message, plural, title } from './ui';
 
 export const find = (closet: Closet, ids: string[]) => ids.map((id) => closet.items.find((i) => i.id === id)).filter((i): i is Item => !!i);
@@ -16,15 +16,12 @@ export const find = (closet: Closet, ids: string[]) => ids.map((id) => closet.it
 const WORN = ['Layers', 'Tops', 'Bottoms', 'Shoes', 'Accessories', 'Other'];
 export const asWorn = (items: Item[]) => [...items].sort((a, b) => WORN.indexOf(groupOfType(likelyType(a)) ?? 'Other') - WORN.indexOf(groupOfType(likelyType(b)) ?? 'Other'));
 
-export function outfitName(outfit: Outfit, closet: Closet) {
-  if (outfit.name) return outfit.name;
-  const names = asWorn(find(closet, outfit.itemIds)).map((i, n) => (n && !i.name && !title(i).startsWith('T-') ? title(i).toLowerCase().replace('t-shirt', 'T-shirt') : title(i)));
-  return names.length > 3 ? `${names.slice(0, 2).join(', ')}, and ${names.length - 2} more` : names.join(', ') || 'Empty outfit';
-}
+// A new outfit needs a name. Outfits from before 2026-12-29 may not have one.
+export const outfitName = (outfit: Outfit) => outfit.name || 'Unnamed outfit';
 
 export function OutfitCard({ outfit, closet, picking, picked, onClick }: { outfit: Outfit; closet: Closet; picking?: boolean; picked?: boolean; onClick: () => void }) {
   const items = asWorn(find(closet, outfit.itemIds));
-  const name = outfitName(outfit, closet);
+  const name = outfitName(outfit);
   return (
     <button className="tile" aria-pressed={picking ? !!picked : undefined} aria-label={`${name}, ${plural(items.length, 'item')}`} onClick={onClick}>
       <span className="stage">
@@ -98,11 +95,16 @@ export function OutfitsPage({ closet, offline }: Shared) {
 export function OutfitEditor({ outfit, ...props }: Shared & { outfit?: Outfit }) {
   const [name, setName] = useState(outfit?.name ?? '');
   const [id] = useState(() => outfit?.id ?? crypto.randomUUID());
+  const box = useRef<HTMLInputElement>(null);
   return (
     <Chooser heading={outfit ? 'Edit outfit' : 'New outfit'} closet={props.closet} start={outfit?.itemIds ?? []} least={1} worn say={props.say}
       cancel={outfit ? `#/outfit/${outfit.id}` : '#/outfits'}
-      header={<label className="pad">Name<input value={name} maxLength={TEXT_LIMIT} autoComplete="off" autoCapitalize="sentences" onChange={(e) => setName(e.target.value)} /></label>}
+      header={<label className="pad">Name<input ref={box} required value={name} maxLength={TEXT_LIMIT} autoComplete="off" autoCapitalize="sentences" onChange={(e) => setName(e.target.value)} /></label>}
       save={async (itemIds) => {
+        if (!name.trim()) {
+          box.current!.focus();
+          throw new Error('Name this outfit');
+        }
         await api('/outfits/save', { id, name, itemIds });
         await props.reload();
         location.replace(`#/outfit/${id}`);
@@ -114,11 +116,10 @@ export function OutfitEditor({ outfit, ...props }: Shared & { outfit?: Outfit })
 export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { outfit: Outfit }) {
   const [busy, setBusy] = useState(false);
   const items = asWorn(find(closet, outfit.itemIds));
-  const [jacket, setJacket] = useState(true);
   const trips = closet.trips.filter((t) => t.outfitIds.includes(outfit.id)).length;
   return (
     <>
-      <h1 className="mid"><span>{outfitName(outfit, closet)}</span></h1>
+      <h1 className="mid"><span>{outfitName(outfit)}</span></h1>
       {!offline && <QuickRow busy={busy} actions={[
         { name: 'Edit', icon: 'edit', run: () => { location.hash = `#/outfit/${outfit.id}/edit`; } },
         { name: 'Delete', icon: 'trash', danger: true, run: async () => {
@@ -133,8 +134,7 @@ export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { 
       ]} />}
       {items.length > 0 && (
         <div className="worn">
-          <JacketButton items={items} on={jacket} set={setJacket} />
-          <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={jacket} /></span>
+          <WornPicture items={items} />
         </div>
       )}
       <div className="grid cols2">

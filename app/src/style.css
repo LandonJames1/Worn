@@ -69,8 +69,9 @@ h1 small { font-size: .5em; letter-spacing: 0; }
 .figure > span { position: absolute; }
 .worn { padding: 4px 16px 20px; }
 /* The whole outfit fits on the screen at once. */
-.worn .stage { width: min(100%, 40dvh); margin: auto; }
-.jacket { display: block; width: 100%; min-height: 48px; margin: 0 0 8px; padding: 6px 12px; background: var(--fill); font-weight: 600; line-height: 1.2; }
+.worn .framed { width: min(100%, 40dvh); margin: auto; }
+.framed { position: relative; }
+.jacket { position: absolute; top: 8px; right: 8px; min-height: 44px; padding: 0 14px; background: var(--bg); font-weight: 600; }
 .dressing { display: grid; grid-template-columns: 38% 1fr; align-items: start; padding: 8px 0 6px 16px; }
 .dressing .strip { padding-top: 0; }
 .chosen .stage { flex-basis: 52px; width: 52px; }
@@ -243,15 +244,17 @@ main:has(> .talk) > * { flex: none; }
 main > .talk { flex: 1; min-height: 0; padding-top: var(--safe-t); overflow-y: auto; overscroll-behavior: contain; }
 main:has(> .talk) > nav { position: relative; }
 .chat { display: grid; gap: 18px; padding: 4px 16px 24px; }
-.chat > div { display: grid; gap: 18px; min-width: 0; }
+.chat > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
 .asked { justify-self: end; max-width: 84%; padding: 11px 15px; background: var(--fill); white-space: pre-wrap; overflow-wrap: anywhere; scroll-margin-top: calc(72px + var(--safe-t)); }
 .said { line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .look h2 { font: 400 1.75rem/1.1 var(--display); letter-spacing: -.01em; }
 .look p { padding: 6px 0 12px; color: var(--soft); }
 .look .grid { padding: 0; }
-.suggested { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding-bottom: 12px; }
-.suggested ul { padding: 0; list-style: none; }
-.suggested a { display: flex; align-items: center; min-height: 44px; padding: 6px 0; line-height: 1.25; font-weight: 500; }
+.suggested { padding-bottom: 12px; }
+/* The pieces of an outfit in one row under its picture. More pieces than fit are reached by swiping. */
+.dock { display: flex; gap: 8px; margin-top: 8px; padding: 8px; background: var(--fill); list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.dock li { flex: none; }
+.dock .stage { width: 72px; }
 .look h3 { padding: 16px 0 8px; font-size: 1rem; font-weight: 600; }
 .caption .price { display: block; color: var(--ink); font-weight: 600; }
 .look a .caption b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

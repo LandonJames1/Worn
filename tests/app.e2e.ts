@@ -716,6 +716,12 @@ test('an outfit is shown as worn, with the jacket on or off', async ({ page, req
     await expect(page.locator('.dressing .figure img')).toHaveCount(n + 1);
   }
   await page.screenshot({ path: 'test-results/dressing.png' });
+  // An outfit needs a name.
+  await page.getByRole('button', { name: 'Save (4)' }).click();
+  await expect(page.getByText('Name this outfit')).toBeVisible();
+  await expect(page.getByLabel('Name')).toBeFocused();
+  await page.screenshot({ path: 'test-results/needs-name.png' });
+  await page.getByLabel('Name').fill('Cold day');
   await page.getByRole('button', { name: 'Save (4)' }).click();
   const { items } = await (await request.get(`${api}/items`, { headers: { authorization: `Bearer ${token}` } })).json();
   const id = (type: string) => items.find((i: { type: string }) => i.type === type).id;
@@ -736,9 +742,9 @@ test('an outfit is shown as worn, with the jacket on or off', async ({ page, req
     expect(p.y + p.h).toBeLessThan(stage.y + stage.height);
   }
   await page.screenshot({ path: 'test-results/worn.png' });
-  await page.getByRole('button', { name: 'Take jacket off' }).click();
-  await expect(page.getByRole('button', { name: 'Take jacket off' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Put jacket on' })).toBeVisible();
+  await page.getByRole('button', { name: 'Jacket off' }).click();
+  await expect(page.getByRole('button', { name: 'Jacket off' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Jacket on' })).toBeVisible();
   await expect(page.locator('.worn .figure img')).toHaveCount(3);
   await expect(piece('Coat')).toHaveCount(0);
   expect((await seen('Jeans')).y).toBeCloseTo(jeans.y, 0);
@@ -747,6 +753,50 @@ test('an outfit is shown as worn, with the jacket on or off', async ({ page, req
   await tab(page, 'Outfits').click();
   await expect(page.locator('.tile .figure img')).toHaveCount(4);
   await page.screenshot({ path: 'test-results/outfit-list.png' });
+});
+
+test('an outfit in the chat has a jacket button in its corner and a row of its pieces', async ({ browser, request }) => {
+  // The answer is made up here, and a service worker would hide the question from the test.
+  const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 7, 'cutout'));
+  await uploaded(page, 7);
+  await details(request, ['Jacket', 'T-shirt', 'Jeans', 'Shoes', 'Hat', 'Bag', 'Belt'].map((type) => ({ type })));
+  await page.goto('');
+  await page.reload();
+  const { items } = await (await request.get(`${api}/items`, { headers: { authorization: `Bearer ${token}` } })).json();
+  const itemIds = items.map((i: { id: string }) => i.id);
+  await page.route('**/chat', (r) => (r.request().method() === 'POST'
+    ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { text: 'Here is one.', cards: [{ kind: 'outfit', name: 'Rainy Day', note: 'It keeps the rain off.', itemIds }], trip: null, remember: null, buy: [] } })
+    : r.continue()));
+  await tab(page, 'Chat').click();
+  await page.getByLabel('Message', { exact: true }).fill('An outfit for rain');
+  await page.getByRole('button', { name: 'Send' }).click();
+  const look = page.getByRole('region', { name: 'Rainy Day' });
+  await expect(look.locator('.figure img')).toHaveCount(7);
+  const [picture, button] = [(await look.locator('.framed').boundingBox())!, look.getByRole('button', { name: 'Jacket off' })];
+  const corner = (await button.boundingBox())!;
+  expect([picture.x, picture.width]).toEqual([16, page.viewportSize()!.width - 32]);
+  expect(picture.x + picture.width - corner.x - corner.width).toBe(8);
+  expect(corner.y - picture.y).toBe(8);
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: 'test-results/chat-outfit.png' });
+  await button.click();
+  await expect(look.locator('.figure img')).toHaveCount(6);
+  await expect(look.getByRole('button', { name: 'Jacket on' })).toBeVisible();
+  // The row scrolls sideways by itself, the page does not, and the last piece opens.
+  const dock = look.getByRole('list', { name: 'Items' });
+  await expect(dock.getByRole('link')).toHaveCount(7);
+  await dock.scrollIntoViewIfNeeded();
+  expect(await dock.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+  expect(await page.locator('.talk').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  const last = dock.getByRole('link').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last.locator('img')).toBeVisible();
+  await page.screenshot({ path: 'test-results/chat-dock.png' });
+  const name = (await last.getAttribute('aria-label'))!;
+  await last.click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 });
 
 test('an outfit uses what Claude suggested for a piece that is not reviewed yet', async ({ page, request }) => {
@@ -783,22 +833,29 @@ test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
     await tab(page, /Outfits/).click();
     await page.getByRole('link', { name: 'New outfit' }).click();
     await expect(page.getByRole('button', { name: 'Save (0)' })).toBeDisabled();
-    if (name) await page.getByLabel('Name').fill(name);
+    await page.getByLabel('Name').fill(name);
     for (const i of items) await choose(`${i}, 1 photo`);
     await choose(`Save (${items.length})`);
     await expect(page.getByText('Outfit saved')).toBeVisible();
   };
   await make('Museum day', 'White T-shirt', 'Blue jeans');
   await expect(page.getByRole('heading', { name: 'Museum day' })).toBeVisible();
-  await make('', 'Coat', 'Blue jeans');
-  await expect(page.getByRole('heading', { name: 'Coat, blue jeans' })).toBeVisible();
+  await make('Errands', 'Coat', 'Blue jeans');
+  // One saved before names were needed still shows, and gets its name when it is edited.
+  const headers = { authorization: `Bearer ${token}` };
+  const plans = async () => (await (await request.get(`${api}/items`, { headers })).json()).outfits as { id: string; name: string | null; itemIds: string[] }[];
+  const errands = (await plans()).find((o) => o.name === 'Errands')!;
+  await request.post(`${api}/outfits/save`, { headers, data: { ...errands, name: '' } });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Unnamed outfit' })).toBeVisible();
   await choose('Edit');
+  await page.getByLabel('Name').fill('Errands');
   await choose('Remove Coat');
   await choose('White T-shirt, 1 photo');
   await choose('Save (2)');
-  await expect(page.getByRole('heading', { name: 'White T-shirt, blue jeans' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Errands' })).toBeVisible();
   await expect(page.locator('.worn .figure img')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: /jacket/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /jacket/i })).toHaveCount(0);
 
   await openTrips(page);
   await choose('New trip');
@@ -812,7 +869,7 @@ test('build an outfit, plan a trip, and pack', async ({ page, request }) => {
   await expect(page.getByText(/May 3.*9, 2027/)).toBeVisible();
   await choose('Outfits');
   await choose('Museum day, 2 items');
-  await choose('White T-shirt, blue jeans, 2 items');
+  await choose('Errands, 2 items');
   await choose('Save (2)');
   await choose('Items');
   await choose('Hat, 1 photo');
@@ -870,6 +927,12 @@ test('chat about the closet, save an outfit it suggests, and start over', async 
   const look = page.getByRole('region', { name: 'Easy Weekend' });
   await expect(look.locator('.figure img')).toHaveCount(2);
   await expect(look.getByRole('listitem')).toHaveCount(2);
+  // The picture is as wide as the text, with the pieces in one row under it.
+  const [picture, text, dock] = await Promise.all([look.locator('.framed'), look.getByRole('heading'), look.getByRole('list', { name: 'Items' })].map(async (e) => (await e.boundingBox())!));
+  expect([picture.x, picture.width]).toEqual([text.x, text.width]);
+  expect([dock.x, dock.width]).toEqual([text.x, text.width]);
+  expect(dock.y).toBeGreaterThanOrEqual(picture.y + picture.height);
+  await expect(look.locator('.dock img')).toHaveCount(2);
   await page.screenshot({ path: 'test-results/chat.png' });
 
   // Claude gets one sheet with every piece whole on gray, and a number above each.

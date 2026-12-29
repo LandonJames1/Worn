@@ -8,12 +8,12 @@ import { api, loadThumb, savedPlace } from './api';
 import type { Closet, Shown } from './api';
 import type { Shared } from './closet';
 import { fit } from './cutout';
-import { Figure, JacketButton } from './figure';
+import { WornPicture } from './figure';
 import { covered, TOUCH } from './keyboard';
 import { asWorn, find } from './outfits';
 import { suggestedFor } from './suggest';
 import { dates } from './trips';
-import { Icon, Tile, mainPhoto, message, title } from './ui';
+import { Icon, Thumb, Tile, mainPhoto, message, title } from './ui';
 
 type Cell = { across: number; width: number; height: number; label: (i: number) => string };
 const LABEL = 28;
@@ -171,7 +171,6 @@ export type Chat = ReturnType<typeof useChat>;
 
 function CardView({ card, closet, offline, save }: { card: Card; closet: Closet; offline: boolean; save?: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
-  const [jacket, setJacket] = useState(true);
   const found = find(closet, card.itemIds);
   const items = card.kind === 'outfit' ? asWorn(found) : found;
   if (!items.length) return null;
@@ -182,11 +181,10 @@ function CardView({ card, closet, offline, save }: { card: Card; closet: Closet;
       {card.note && <p>{card.note}</p>}
       {card.kind === 'outfit' ? (
         <div className="suggested">
-          <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={jacket} /></span>
-          <div>
-            <JacketButton items={items} on={jacket} set={setJacket} />
-            <ul>{items.map((i) => <li key={i.id}><a href={`#/item/${i.id}`}>{i.type || !i.suggestion ? title(i) : `${title({ ...i, ...suggestedFor(i) })}?`}</a></li>)}</ul>
-          </div>
+          <WornPicture items={items} />
+          <ul className="dock" aria-label="Items">
+            {items.map((i) => <li key={i.id}><a className="stage" href={`#/item/${i.id}`} aria-label={i.type || !i.suggestion ? title(i) : `${title({ ...i, ...suggestedFor(i) })}?`}><Thumb photo={mainPhoto(i)} /></a></li>)}
+          </ul>
         </div>
       ) : (
         <div className="grid cols3">

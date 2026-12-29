@@ -86,8 +86,14 @@ export function Figure({ items, jacket = true }: { items: Item[]; jacket?: boole
   );
 }
 
-// Only for outfits with a jacket over something. It says what a tap does.
-export function JacketButton({ items, on, set }: { items: Item[]; on: boolean; set: (on: boolean) => void }) {
-  if (!hasJacket(items.map(likelyType))) return null;
-  return <button className="jacket" onClick={() => set(!on)}>{on ? 'Take jacket off' : 'Put jacket on'}</button>;
+// A large picture of an outfit. If it has a jacket over something, a button in the corner takes it off or puts it back on.
+// The button says what a tap does.
+export function WornPicture({ items }: { items: Item[] }) {
+  const [on, setOn] = useState(true);
+  return (
+    <div className="framed">
+      <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={on} /></span>
+      {hasJacket(items.map(likelyType)) && <button className="jacket" onClick={() => setOn(!on)}>{on ? 'Jacket off' : 'Jacket on'}</button>}
+    </div>
+  );
 }
