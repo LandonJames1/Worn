@@ -270,7 +270,7 @@ export function ClosetPage(props: Shared) {
   const picking = selecting && !offline && typed.length > 0;
   return (
     <>
-      <h1 aria-label={`Closet, ${plural(typed.length, 'item')}`}><span>Closet</span>{waiting + adding > 0 && !picking && <a className="todo" href="#/review">{waiting || adding} to review</a>}<small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
+      <h1 className={`top${typed.length > 99 && (waiting || adding) > 9 ? ' tight' : ''}`} aria-label={`Closet, ${plural(typed.length, 'item')}`}><span>Closet</span>{waiting + adding > 0 && !picking && <a className="todo" href="#/review"><b><span>{waiting || adding} to review</span></b></a>}<small aria-label={plural(typed.length, 'item')}>{typed.length}</small></h1>
       {props.panel}
       {typed.length > 0 && (
         <Browser items={typed} waiting={picking ? [] : untyped} view={view} setView={setView} bar={picking && pick.head(() => setSelecting(false))} picked={picking ? pick.picked : undefined}

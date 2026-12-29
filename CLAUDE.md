@@ -72,7 +72,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - No help text anywhere: no instructions, tips, or explanations on any screen. Only status, errors, and questions before deleting or restoring.
 - Pop-ups show at the top of the screen for 1.5 seconds, or 3 if they have Undo or a long message. The upload message clears itself after 3.
 - Nothing on a page touches the edges of the screen, least of all photos.
-- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from a small underlined "54 to review" between the closet's name and its count, in the same lettering and on the same line, when something is waiting. Archive is in Settings.
+- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from a small solid button, "54 to review", between the closet's name and its count. It is as tall as the count and stands on the same line. It must stay solid, because plain text blended in too much. It shows when something is waiting. Archive is in Settings.
 - The bottom bar never rides up on top of the keyboard. It is hidden while typing.
 - An item's page title is its name, or a description such as "White T-shirt" if it has none. The name is not repeated in the details.
 - Item, outfit, and trip pages have one row of matching buttons. Every photo action is in one list under Photos.
