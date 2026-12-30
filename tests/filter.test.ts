@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
-import { allowed, choicesFor, sayColors } from '../shared/lists';
+import { allowed, choicesFor, sayColors, sayFit } from '../shared/lists';
 import type { Item } from '../app/src/api';
 import { EVERYTHING, matches, missingCount, options } from '../app/src/filter';
 import type { View } from '../app/src/filter';
 
 const item = (id: string, d: Partial<Item>): Item => ({
-  id, archived: false, name: null, mainPhotoId: '', photos: [], type: null, fit: null, sleeves: null, color: null, pattern: null, brand: null, size: null, material: null, ...d });
+  id, archived: false, name: null, mainPhotoId: '', photos: [], type: null, fit: null, sleeves: null, color: null, pattern: null, brand: null, size: null, fits: null, spots: null, material: null, ...d });
 const items = [
   item('tee', { type: 'T-shirt', fit: 'Baggy', sleeves: 'Short sleeve', color: 'White', brand: 'Gap', size: 'M' }),
   item('oxford', { type: 'Shirt', color: 'Blue', pattern: 'Solid', brand: 'gap', size: 'L' }),
@@ -13,6 +13,17 @@ const items = [
   item('coat', { name: 'Wedding coat from Rome', type: 'Coat', color: 'Tan', brand: 'Hermès' }),
 ];
 const find = (v: Partial<View>) => items.filter((i) => matches(i, { ...EVERYTHING, ...v })).map((i) => i.id);
+
+test('how things fit', () => {
+  expect(choicesFor('spots', 'Jeans')).toEqual(['Waist', 'Hips', 'Length']);
+  expect(['Shirt', 'Shoes', 'Hat', 'Bag', null].map((t) => choicesFor('fits', t).length)).toEqual([3, 3, 3, 0, 0]);
+  expect([allowed('spots', 'Shoulders, Sleeves'), allowed('spots', 'Sleeves, Sleeves'), allowed('spots', 'Ears'), allowed('fits', 'Too big'), allowed('fits', 'Huge')]).toEqual([true, false, false, true, false]);
+  expect(sayFit({ fits: 'Too big', spots: 'Shoulders, Sleeves, Length' })).toBe('Too big: shoulders, sleeves, and length');
+  expect([sayFit({ fits: 'Just right', spots: null }), sayFit({})]).toEqual(['Just right', '']);
+  const mine = [item('a', { type: 'Shirt', fits: 'Too big' }), item('b', { type: 'Shirt' }), item('c', { type: 'Bag' })];
+  expect(mine.filter((i) => matches(i, { ...EVERYTHING, fits: ['Too big'] })).map((i) => i.id)).toEqual(['a']);
+  expect(missingCount(mine, EVERYTHING, 'fits')).toBe(1);
+});
 
 test('not worn yet', () => {
   const worn = [item('a', { type: 'Shirt', worn: { times: 2, last: '2026-12-28' } }), item('b', { type: 'Shirt', worn: null }), item('c', { type: 'Jeans' })];

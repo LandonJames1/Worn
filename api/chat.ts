@@ -1,7 +1,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatAnswer, ChatCard, ChatMessage } from '../shared/chat';
 import { MOST_SEARCH, PER_SHEET } from '../shared/chat';
-import { ABOUT, ABOUT_NAMES, LOOKS_PER_SHEET, MOST_NOTE } from '../shared/style';
+import { FITS_ME, SPOTS, choicesFor } from '../shared/lists';
+import { ABOUT, ABOUT_NAMES, LOOKS_PER_SHEET, MEASURES, MOST_NOTE } from '../shared/style';
 import type { Style } from '../shared/style';
 import { RATINGS, timesWorn } from '../shared/plans';
 import type { Outfit, Trip, Wear } from '../shared/plans';
@@ -71,11 +72,21 @@ What is missing
 - search is 3 to 8 words for finding it in a store: who it is for if you can tell from their clothes, such as men's, then color, material, cut, and type. Never put anything personal in it, such as their size, height, or city.
 - The app has buttons that find photos of it in stores and add it to their wish list. You do not see those, so never describe them, and do not name brands, stores, or prices yourself.
 
+How things fit
+- "fits me" on a piece is what they said about it on their own body, and where it is off. It is separate from "fit", which is the cut. A boxy shirt can fit just right.
+- When they ask which size to buy, or you suggest or judge something to buy, go by this evidence, in this order: pieces of the same brand and kind that they rated, then their measurements against a size chart they photographed, then rated pieces of other brands. Name the piece you are going by, such as "your Gap medium is short in the sleeves, so try the large". Keep in mind that shirts and pants of one brand can run differently.
+- Say how sure you are. If nothing rated and no chart applies, say so and ask for a photo of the store's size chart instead of guessing. Never quote a brand's size chart from memory.
+- Their body measurements are in inches, taken on the body. A chart may list the garment's own measurements instead, which are bigger. Say which kind you think it is.
+- If something they are missing comes down to size, such as every blazer being too big in the shoulders, tell them. Prefer pieces that fit just right in outfits, and avoid ones rated too small.
+- When a photo shows them wearing pieces, the message lists the numbers. The background and everything above the shoulders were removed on purpose, so do not mention it. Judge each piece you can see: where the shoulder seam sits, where sleeves and hems end, whether fabric pulls, bunches, or hangs off. Say what fits well first, then what does not and what would fix it: another size, hemming, or a tailor. Talk about the clothes and never about their body.
+- A mirror flips left and right, and an angle or a pose can mislead. Say when you cannot tell. Loose on purpose is not too big.
+- fits has one entry for each piece whose fit is clear from the photo, or from what they just said about it in the chat. item is its number, and spots are the places that are off, or empty. The app shows each with a button that saves it to the piece. Leave out pieces you cannot judge or that already say the same. fits is empty in every other answer.
+
 Whether to buy something
 - When they send a photo of something they are thinking of buying, start the reply with a clear answer: yes, no, or only if something specific is true. Then give the main reason.
 - First look for pieces they own that already do the same job, and show those in a card of kind "items". If they own something close, say what the new piece would add, if anything.
 - Then judge how many outfits it would really make with what they own, and whether it suits My style and the outfits they loved. Show the pieces it goes with best in another card of kind "items". The new thing is not in the closet, so it is never in a card, and an outfit card is only for clothes they already own.
-- A photo does not show how it fits, how it feels, or how well it is made. Say what to check when trying it on if that decides it. Do not guess its price.
+- A photo of it does not show how it fits them, how it feels, or how well it is made. Suggest a size when you have evidence for one. Say what to check when trying it on if that decides it. Do not guess its price.
 - Leave buy empty, unless something else would clearly do the job better.
 - A photo may show something else, such as what they are wearing. Then answer what they ask about it. Do not describe or identify people, and talk only about the clothes.
 
@@ -90,7 +101,7 @@ How to answer
 - You can only suggest. The owner saves outfits and trips with a button, and archives or deletes clothes themselves. Never say that you saved, changed, or will remember something.`;
 
 const SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['reply', 'cards', 'trip', 'remember', 'buy'],
+  type: 'object', additionalProperties: false, required: ['reply', 'cards', 'trip', 'remember', 'buy', 'fits'],
   properties: {
     reply: { type: 'string' },
     cards: {
@@ -110,6 +121,13 @@ const SCHEMA = {
       }],
     },
     remember: { type: ['string', 'null'] },
+    fits: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['item', 'fits', 'spots'],
+        properties: { item: { type: 'integer' }, fits: { type: 'string', enum: [...FITS_ME] }, spots: { type: 'array', items: { type: 'string', enum: [...SPOTS] } } },
+      },
+    },
     buy: {
       type: 'array',
       items: {
@@ -124,6 +142,7 @@ type Said = {
   trip: { saved: number | null; destination: string; start: string | null; end: string | null; extras: number[] } | null;
   remember: string | null;
   buy: { name: string; note: string; search: string; items: number[] }[];
+  fits: { item: number; fits: string; spots: string[] }[];
 };
 const WEATHER: Anthropic.Tool = {
   name: 'weather', strict: true,
@@ -140,9 +159,9 @@ const WEATHER: Anthropic.Tool = {
 
 // itemIds gives each piece its number. known holds what to say about each piece that is still in the closet.
 // looks are the outfits they like, in the order they are on lookSheets. One that was deleted since is null.
-export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; outfits: Outfit[]; trips: Trip[]; wears: Wear[]; style: Style; looks: ({ note: string | null; groups: string[] } | null)[]; lookSheets: string[] };
+export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; types: Map<string, string | null>; outfits: Outfit[]; trips: Trip[]; wears: Wear[]; style: Style; looks: ({ note: string | null; groups: string[] } | null)[]; lookSheets: string[] };
 
-export async function chat({ itemIds, sheets, messages, paid, today, weather, known, outfits, trips, wears, style, looks, lookSheets }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
+export async function chat({ itemIds, sheets, messages, paid, today, weather, known, types, outfits, trips, wears, style, looks, lookSheets }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
   const numbers = (ids: string[]) => ids.filter((id) => known.has(id) && itemIds.includes(id)).map((id) => itemIds.indexOf(id) + 1);
   const closet: Anthropic.ContentBlockParam[] = [
     { type: 'text', text: `My closet:\n${itemIds.map((id, i) => `${i + 1}. ${known.get(id) ?? 'No longer in the closet'}`).join('\n') || 'Empty'}` },
@@ -166,7 +185,7 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
   const counts = itemIds.flatMap((id, i) => (known.has(id) && worn.has(id) ? [`${i + 1} (${worn.get(id)!.times})`] : []));
   const history = `What I marked as worn, newest first:\n${lately.join('\n') || 'Nothing yet'}${counts.length ? `\nTimes each piece was worn: ${counts.join(', ')}` : ''}`;
   // My style can change during a chat, so it is not part of what is reused.
-  const about = ABOUT.filter((f) => style[f]).map((f) => `${ABOUT_NAMES[f]}: ${style[f]}`);
+  const about = [...ABOUT.filter((f) => style[f]).map((f) => `${ABOUT_NAMES[f]}: ${style[f]}`), ...MEASURES.filter((f) => style[f]).map((f) => `Body measurement, ${f}: ${style[f]}`)];
   const mine = `My style:\n${[...about, ...(style.preferences ? [`Preferences:\n${style.preferences}`] : [])].join('\n') || 'Nothing written yet'}`;
   const now = `Today is ${day}, ${today}.\n${weather}\n${mine}\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}\nMy saved trips:\n${trips.map((t, i) => `${i + 1}. ${t.destination}, ${t.startDate ?? 'no date'} to ${t.endDate ?? 'no date'}, outfits: ${t.outfitIds.map((id) => outfits.find((o) => o.id === id)?.name ?? 'No name').join(', ') || 'none'}`).join('\n') || 'None'}\n${history}`;
   // A long chat drops its oldest messages. What is left always starts with a question.
@@ -177,10 +196,11 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
       trip: m.trip && { saved: trips.findIndex((t) => t.id === m.trip!.tripId) + 1 || null, destination: m.trip.destination, start: m.trip.startDate, end: m.trip.endDate, extras: numbers(m.trip.itemIds) },
       remember: m.remember,
       buy: m.buy.map((b) => ({ name: b.name, note: b.note, search: b.search, items: numbers(b.itemIds) })),
+      fits: m.fits.flatMap((f) => numbers([f.itemId]).map((item) => ({ item, fits: f.fits, spots: f.spots?.split(', ') ?? [] }))),
     } satisfies Said) }
     : { role: 'user', content: [...(i === 0 ? closet : []),
       ...(m.photo ? [{ type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: m.photo } }] : []),
-      ...(m.itemId && numbers([m.itemId]).length ? [{ type: 'text' as const, text: `This is about piece ${numbers([m.itemId])[0]}.` }] : []),
+      ...(m.itemIds?.length && numbers(m.itemIds).length ? [{ type: 'text' as const, text: `${m.photo ? 'In this photo I am wearing' : 'This is about'} ${m.itemIds.length > 1 ? 'pieces' : 'piece'} ${numbers(m.itemIds).join(', ')}.` }] : []),
       ...(i === recent.length - 1 ? [{ type: 'text' as const, text: now }] : []), { type: 'text', text: m.text }] }));
 
   const usage: Usage = { model: MODEL, input: 0, output: 0, dollars: 0 };
@@ -239,6 +259,10 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
     const remember = line && line.length <= MOST_NOTE && !style.preferences?.toLowerCase().includes(line.toLowerCase()) ? line : null;
     const buy = (said.buy ?? []).map((b) => ({ name: b.name.trim().slice(0, 80), note: b.note.trim(), search: b.search.replace(/\s+/g, ' ').trim().slice(0, MOST_SEARCH), itemIds: pieces(b.items) }))
       .filter((b) => b.name && b.search).slice(0, 3);
-    return text || cards.length || buy.length ? { answer: { text, cards, trip, remember, buy }, refused: false } : none;
+    const fits = (said.fits ?? []).flatMap((f) => pieces([f.item]).filter((id) => choicesFor('fits', types.get(id)).includes(f.fits)).map((itemId) => {
+      const spots = f.fits === 'Just right' ? [] : [...new Set(f.spots)].filter((s) => choicesFor('spots', types.get(itemId)).includes(s));
+      return { itemId, fits: f.fits, spots: spots.join(', ') || null };
+    })).filter((f, i, all) => all.findIndex((x) => x.itemId === f.itemId) === i);
+    return text || cards.length || buy.length ? { answer: { text, cards, trip, remember, buy, fits }, refused: false } : none;
   } catch { return none; }
 }

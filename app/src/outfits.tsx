@@ -2,15 +2,16 @@ import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { TEXT_LIMIT, groupOfType } from '../../shared/lists';
 import { RATINGS } from '../../shared/plans';
-import type { Outfit, Rating, Wear } from '../../shared/plans';
-import { api } from './api';
-import type { Closet, Item } from './api';
+import type { Outfit, Rating } from '../../shared/plans';
+import { api, deleteForever } from './api';
+import type { Closet, Item, Worn } from './api';
 import { Browser, askClaude, inCloset } from './closet';
 import type { Shared } from './closet';
 import { EVERYTHING, flip } from './filter';
-import { likelyType } from './suggest';
+import { FitPhotoSheet } from './fitphoto';
+import { likelyType, smallCopy } from './suggest';
 import { Figure, WornPicture } from './figure';
-import { Icon, QuickRow, Sheet, Thumb, Tile, mainPhoto, message, plural, sayDay, title, today } from './ui';
+import { Full, Icon, QuickRow, Sheet, Thumb, Tile, mainPhoto, message, plural, sayDay, title, today } from './ui';
 
 export const find = (closet: Closet, ids: string[]) => ids.map((id) => closet.items.find((i) => i.id === id)).filter((i): i is Item => !!i);
 // Top to bottom, the way clothes are worn.
@@ -116,7 +117,7 @@ export function OutfitEditor({ outfit, ...props }: Shared & { outfit?: Outfit })
 }
 
 export const TODAY = 'What should I wear today? Pick 2 or 3 outfits.';
-const saveWear = ({ id, outfitId, wornOn, rating }: Pick<Wear, 'id' | 'outfitId' | 'wornOn' | 'rating'>) => api('/wears/save', { id, outfitId, wornOn, rating });
+const saveWear = ({ id, outfitId, wornOn, rating }: Pick<Worn, 'id' | 'outfitId' | 'wornOn' | 'rating'>) => api('/wears/save', { id, outfitId, wornOn, rating });
 // One tap. How they liked it is optional and comes after.
 export const woreToday = (outfitId: string) => saveWear({ id: crypto.randomUUID(), outfitId, wornOn: today(), rating: null });
 
@@ -126,7 +127,7 @@ const Ratings = ({ value, disabled, pick }: { value: Rating | null; disabled?: b
   </div>
 );
 
-function WearSheet({ wear, close, reload, say }: { wear: Wear; close: () => void } & Pick<Shared, 'reload' | 'say'>) {
+function WearSheet({ wear, close, reload, say, chat, closet, addPhoto }: { wear: Worn; close: () => void; addPhoto: () => void } & Pick<Shared, 'reload' | 'say' | 'chat' | 'closet'>) {
   const [wornOn, setWornOn] = useState(wear.wornOn);
   const [rating, setRating] = useState(wear.rating);
   const [busy, setBusy] = useState(false);
@@ -142,19 +143,34 @@ function WearSheet({ wear, close, reload, say }: { wear: Wear; close: () => void
   };
   return (
     <Sheet heading="Worn" close={close} foot={
-      <div className="pair"><button className="danger" disabled={busy} onClick={() => { if (confirm('Remove this day from what you wore?')) void act(() => api('/wears/delete', { id: wear.id }), 'Removed'); }}>Remove</button>
+      <div className="pair"><button className="danger" disabled={busy} onClick={() => { if (confirm(`Remove this day from what you wore?${wear.photo ? ' Its photo of you is deleted too.' : ''}`)) void act(() => api('/wears/delete', { id: wear.id }), 'Removed'); }}>Remove</button>
         <button className="main" disabled={busy || !wornOn || wornOn > today()} onClick={() => void act(() => saveWear({ ...wear, wornOn, rating }), 'Saved')}>{busy ? 'Saving…' : 'Save'}</button></div>
     }>
       {error && <p role="alert">{error}</p>}
       <label>Day<input type="date" value={wornOn} max={today()} onChange={(e) => setWornOn(e.target.value)} /></label>
       <Ratings value={rating} disabled={busy} pick={setRating} />
+      {wear.photo && <span className="stage"><Full photo={wear.photo} /></span>}
+      <div className="options">
+        {wear.photo ? (
+          <>
+            {closet.ai?.ready && <button disabled={busy} onClick={async () => {
+              setBusy(true);
+              try { askClaude({ chat, say }, 'How does this fit me?', { itemIds: wear.itemIds, photo: await smallCopy(wear.photo!) }); } catch (e) { setError(message(e)); }
+              setBusy(false);
+            }}>How does this fit?</button>}
+            <button className="danger" disabled={busy} onClick={() => { if (confirm('Delete this photo of you? This cannot be undone.')) void act(() => deleteForever({ photoIds: [wear.photo!.id] }), 'Photo deleted'); }}>Delete photo</button>
+          </>
+        ) : <button disabled={busy} onClick={addPhoto}>Add a photo of you</button>}
+      </div>
     </Sheet>
   );
 }
 
-export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { outfit: Outfit }) {
+export function OutfitPage({ outfit, closet, offline, reload, say, chat }: Shared & { outfit: Outfit }) {
   const [busy, setBusy] = useState(false);
   const [changing, setChanging] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  const addPhoto = (id: string) => { setChanging(null); setAdding(id); };
   const wears = closet.wears.filter((w) => w.outfitId === outfit.id);
   const now = wears.find((w) => w.wornOn === today());
   const change = wears.find((w) => w.id === changing);
@@ -177,7 +193,7 @@ export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { 
           : { name: 'Wore this', icon: 'check', run: () => void act(() => woreToday(outfit.id), 'Marked as worn today') },
         { name: 'Edit', icon: 'edit', run: () => { location.hash = `#/outfit/${outfit.id}/edit`; } },
         { name: 'Delete', icon: 'trash', danger: true, run: async () => {
-          if (!confirm(`Delete this outfit?${trips ? ` It will also be removed from ${plural(trips, 'trip')}.` : ''} Your clothes stay in the closet.`)) return;
+          if (!confirm(`Delete this outfit?${trips ? ` It will also be removed from ${plural(trips, 'trip')}.` : ''} ${wears.some((w) => w.photo) ? ' Photos of you in it are deleted too.' : ''} Your clothes stay in the closet.`)) return;
           setBusy(true);
           try {
             await api('/outfits/delete', { id: outfit.id });
@@ -186,7 +202,8 @@ export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { 
           } catch (e) { say({ text: message(e) }); setBusy(false); }
         } },
       ]} />}
-      {now && !offline && <div className="pad"><Ratings value={now.rating} disabled={busy} pick={(rating) => void act(() => saveWear({ ...now, rating }))} /></div>}
+      {now && !offline && <div className="pad"><Ratings value={now.rating} disabled={busy} pick={(rating) => void act(() => saveWear({ ...now, rating }))} />
+        {!now.photo && <button className="ready plainly" disabled={busy} onClick={() => addPhoto(now.id)}>Add a photo of you</button>}</div>}
       {items.length > 0 && (
         <div className="worn">
           <WornPicture items={items} />
@@ -199,10 +216,11 @@ export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { 
       {wears.length > 0 && (
         <section aria-label="Worn"><h2 className="section"><span>Worn</span><small>{wears.length}</small></h2>
           <div className="sets pad">
-            {wears.map((w) => <button key={w.id} className="set" disabled={offline || busy} onClick={() => setChanging(w.id)}><span className="name">{sayDay(w.wornOn)}</span>{w.rating && <span className="value">{RATINGS[w.rating]}</span>}<Icon name="right" /></button>)}
+            {wears.map((w) => <button key={w.id} className="set" disabled={offline || busy} onClick={() => setChanging(w.id)}>{w.photo && <span className="stage"><Thumb photo={w.photo} /></span>}<span className="name">{sayDay(w.wornOn)}</span>{w.rating && <span className="value">{RATINGS[w.rating]}</span>}<Icon name="right" /></button>)}
           </div></section>
       )}
-      {change && !offline && <WearSheet key={change.id} wear={change} close={() => setChanging(null)} reload={reload} say={say} />}
+      {change && !offline && <WearSheet key={change.id} wear={change} close={() => setChanging(null)} reload={reload} say={say} chat={chat} closet={closet} addPhoto={() => addPhoto(change.id)} />}
+      {adding && !offline && <FitPhotoSheet wearId={adding} close={() => setAdding(null)} saved={async () => { await reload(); const id = adding; setAdding(null); setChanging(id); }} />}
     </>
   );
 }

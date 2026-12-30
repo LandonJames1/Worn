@@ -50,7 +50,7 @@ type Links = Record<(typeof PARTS)[number]['link'], string | null>;
 
 export const makeBackup = () => start('backup', 0, async (step, stopped) => {
   const closet = await api<Backup>('/export');
-  const photos = [...closet.items.flatMap((i) => i.photos), ...(closet.looks ?? [])];
+  const photos = [...closet.items.flatMap((i) => i.photos), ...(closet.looks ?? []), ...(closet.wears ?? []).flatMap((w) => w.photo ?? [])];
   step({ total: photos.length });
   const zip = new ZipWriter();
   await zip.add('closet.json', new Blob([JSON.stringify(closet, null, 1)]));
@@ -76,7 +76,7 @@ export async function openBackup(file: Blob) {
   let closet: Backup;
   try { closet = JSON.parse(text); } catch { throw new Error('This file is not a Worn backup'); }
   if (closet?.app !== 'Worn' || !Array.isArray(closet.items)) throw new Error('This file is not a Worn backup');
-  if (![1, 2, 3, 4, 5, 6, 7].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
+  if (![1, 2, 3, 4, 5, 6, 7, 8].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
   return { closet, read };
 }
 
@@ -117,16 +117,21 @@ export const restoreBackup = ({ closet, read }: Awaited<ReturnType<typeof openBa
     if (!stopped()) {
       try {
         if (closet.style) await twice(() => api('/restore/style', closet.style));
-        for (const { id, width, height, cutout, note, groups, createdAt } of closet.looks ?? []) {
+        // Photos of what was worn go back to the day they belong to. One that is already there is left alone.
+        const more = [
+          ...(closet.looks ?? []).map(({ note, groups, createdAt, ...p }) => ({ ...p, to: { look: { note, groups, createdAt } } })),
+          ...(closet.wears ?? []).flatMap(({ id: wear, photo }) => (photo ? [{ ...photo, to: { wear } }] : [])),
+        ];
+        for (const { id, width, height, cutout, to } of more) {
           if (stopped()) break;
           const added = await twice(async () => {
             const links = await api<{ done: boolean }>('/uploads', { id, width, height, cutout });
             if (links.done) return false;
             await send({ ...links, id });
-            await api(`/uploads/${id}/complete`, { look: { note, groups, createdAt } });
+            await api(`/uploads/${id}/complete`, to);
             return true;
           });
-          if (added) result.looks++;
+          if (added && 'look' in to) result.looks++;
         }
       } catch (e) { result.missed = e instanceof Error ? e.message : 'Something went wrong'; }
     }

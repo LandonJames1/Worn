@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TEXT_LIMIT } from '../../shared/lists';
-import { ABOUT_NAMES, MOST_GROUPS, MOST_GROUP_NAME, MOST_LOOKS, MOST_NOTE, MOST_PREFERENCES, STYLE, sameGroup } from '../../shared/style';
-import type { Style } from '../../shared/style';
+import { ABOUT_NAMES, MEASURES, MOST_GROUPS, MOST_GROUP_NAME, MOST_LOOKS, MOST_NOTE, MOST_PREFERENCES, STYLE, sameGroup } from '../../shared/style';
+import type { Measure, Style } from '../../shared/style';
 import { api, deleteForever } from './api';
 import type { Look } from './api';
 import type { Shared } from './closet';
 import { flip } from './filter';
+import { GUIDES, MeasureSheet } from './measure';
 import { Full, Icon, Sheet, Thumb, message, plural } from './ui';
 
 // Sizes that are numbers open the number keyboard. They are saved as words, such as "5 ft 10 in" and "32 waist, 30 inseam".
@@ -85,11 +86,13 @@ function LookSheet({ look, groups, close, reload, say, offline }: Pick<Shared, '
   );
 }
 
+const INCHES = Object.fromEntries(MEASURES.map((m) => [m, [{ unit: 'in', name: `${GUIDES[m].name} in inches`, most: 99.9, half: true }]])) as Record<Measure, Unit[]>;
 const NONE = '';
 export function StylePage({ closet, update, reload, say, offline, panel, adding, add }: Shared) {
   const saved = closet.style;
   const [draft, setDraft] = useState<Partial<Style>>({});
   const [open, setOpen] = useState<string | null>(null);
+  const [guide, setGuide] = useState<Measure | null>(null);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const value = (f: keyof Style) => draft[f] ?? saved[f] ?? '';
@@ -143,6 +146,15 @@ export function StylePage({ closet, update, reload, say, offline, panel, adding,
           <Numbers name={ABOUT_NAMES.shoes} units={SHOES} value={value('shoes')} change={(v) => type('shoes', v)} disabled={offline} />
           <label className="build">{ABOUT_NAMES.build}<input value={value('build')} maxLength={TEXT_LIMIT} disabled={offline} autoComplete="off" autoCapitalize="sentences" onChange={(e) => type('build', e.target.value)} /></label>
         </div>
+        <h2>Measurements</h2>
+        <div className="fields measures">
+          {MEASURES.map((m) => (
+            <div key={m}>
+              <Numbers name={GUIDES[m].name} units={INCHES[m]} value={value(m)} change={(v) => type(m, v)} disabled={offline} />
+              <button className="how" aria-label={`How to measure your ${GUIDES[m].name.toLowerCase()}`} onClick={() => setGuide(m)}>How to measure</button>
+            </div>
+          ))}
+        </div>
         <label>Preferences<textarea ref={box} rows={5} value={preferences} maxLength={MOST_PREFERENCES} disabled={offline} onChange={(e) => type('preferences', e.target.value)} /></label>
       </div>
       <h2 className="section"><span>Outfits I like</span><small>{looks.length} of {MOST_LOOKS}</small></h2>
@@ -187,6 +199,7 @@ export function StylePage({ closet, update, reload, say, offline, panel, adding,
         save={(name) => regroup(() => api('/looks/group', { ids: picks, name }), `${plural(picks.length, 'photo')} added to ${name}`)} />}
       {naming === 'rename' && shown && <GroupSheet heading="Rename group" groups={[]} start={shown} done="Save" close={() => setNaming(null)}
         save={(name) => regroup(async () => { await api('/looks/group/rename', { from: shown, to: name }); setShown(groups.find((g) => g !== shown && sameGroup(g, name)) ?? name); }, 'Group renamed')} />}
+      {guide && <MeasureSheet measure={guide} close={() => setGuide(null)} />}
       {look && <LookSheet key={look.id} look={look} groups={groups} close={() => setOpen(null)} reload={reload} say={say} offline={offline} />}
       {changed.length > 0 && !offline && !picked && (
         <div className="actions" role="toolbar" aria-label="Save or cancel">

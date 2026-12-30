@@ -36,7 +36,7 @@ test.beforeEach(async ({ request }) => {
   const { items, outfits, trips, wears, wishes, looks } = await (await request.get(`${api}/items`, { headers })).json();
   for (const { id } of wears) await request.post(`${api}/wears/delete`, { headers, data: { id } });
   for (const { id } of wishes) await request.post(`${api}/wishes/delete`, { headers, data: { id } });
-  await request.post(`${api}/style`, { headers, data: { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, preferences: null } });
+  await request.post(`${api}/style`, { headers, data: { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, chest: null, waist: null, hips: null, inseam: null, preferences: null } });
   if (looks.length) await request.post(`${api}/delete`, { headers, data: { photoIds: looks.map((l: { id: string }) => l.id) } });
   for (const { id } of outfits) await request.post(`${api}/outfits/delete`, { headers, data: { id } });
   for (const { id } of trips) await request.post(`${api}/trips/delete`, { headers, data: { id } });
@@ -211,6 +211,8 @@ test('Claude suggests details, and nothing is saved until accepted', async ({ br
   expect(asked).toBeLessThanOrEqual(3);
   await expect(tiles(page)).toHaveCount(5);
 
+  // The upload message clears itself and moves the page up, so the button is only tapped after that.
+  await expect(page.getByText('5 of 5 photos uploaded')).toHaveCount(0);
   broken = false;
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByText('Navy and white boxy shirt, short sleeve, striped, nylon, water resistant?')).toHaveCount(5);
@@ -1138,6 +1140,7 @@ test('see photos of something the chat suggests buying', async ({ browser }) => 
   await signIn(page);
   await pick(page).setInputFiles(await photos(page, 1, 'cutout'));
   await uploaded(page, 1);
+  await expect(tab(page, 'Closet, 1 new')).toBeVisible();
   // Stands in for the stores' photos, a wide and a tall one. One store refuses.
   const pictures = await page.evaluate(() => [[900, 300], [300, 900]].map(([w, h]) => {
     const c = document.createElement('canvas');
@@ -1261,6 +1264,141 @@ test('mark an outfit as worn, say how it was, and find what is not worn yet', as
   expect((await state()).wears).toEqual([]);
 });
 
+test('learn to measure, and save the numbers', async ({ page }) => {
+  await signIn(page);
+  await page.goto('#/style');
+  for (const [name, pictures] of [['chest', 3], ['waist', 3], ['hips', 3], ['inseam', 3]] as const) {
+    await page.getByRole('button', { name: `How to measure your ${name}` }).click();
+    const sheet = page.getByRole('dialog', { name: `Measure your ${name}` });
+    await expect(sheet.getByRole('img')).toHaveCount(pictures);
+    expect(await sheet.locator('ol li').count()).toBeGreaterThan(5);
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: `test-results/measure-${name}.png` });
+    await sheet.getByRole('button', { name: 'Close' }).click();
+  }
+  const chest = page.getByRole('textbox', { name: 'Chest in inches' });
+  await chest.pressSequentially('40.55in');
+  await expect(chest).toHaveValue('40.5');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  await page.reload();
+  await expect(chest).toHaveValue('40.5');
+  await page.screenshot({ path: 'test-results/measurements.png', fullPage: true });
+});
+
+test('a photo of me loses my face on the phone, and Claude suggests how each piece fits', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 2, 'cutout'));
+  await uploaded(page, 2);
+  await details(request, [{ type: 'Shirt', color: 'White', fits: 'Just right' }, { type: 'Jeans', color: 'Blue' }]);
+  const headers = { authorization: `Bearer ${token}` };
+  const state = async () => (await request.get(`${api}/items`, { headers })).json();
+  const { items } = await state();
+  const id = crypto.randomUUID();
+  await request.post(`${api}/outfits/save`, { headers, data: { id, name: 'Errands', itemIds: [items[0].id, items[1].id] } });
+  await request.post(`${api}/wears/save`, { headers, data: { id: crypto.randomUUID(), outfitId: id, wornOn: '2026-12-20', rating: null } });
+  await page.goto(`#/outfit/${id}`);
+  await page.reload();
+  const worn = page.getByRole('region', { name: 'Worn' });
+  await worn.getByRole('button').click();
+  await page.getByRole('button', { name: 'Add a photo of you' }).click();
+
+  // A stand-in for a person: a red face over blue clothes, with and without a background.
+  const [cutout, whole] = await page.evaluate(() => [false, true].map((background) => {
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [1200, 1600];
+    const x = c.getContext('2d')!;
+    if (background) { x.fillStyle = '#7a7'; x.fillRect(0, 0, 1200, 1600); }
+    x.fillStyle = '#f00'; x.fillRect(500, 100, 200, 220);
+    x.fillStyle = '#00f'; x.fillRect(350, 330, 500, 1200);
+    return c.toDataURL('image/png').split(',')[1];
+  }));
+  const choose = page.locator('input[aria-label="Photo of you"]');
+  await choose.setInputFiles({ name: 'whole.png', mimeType: 'image/png', buffer: Buffer.from(whole, 'base64') });
+  await expect(page.getByRole('alert')).toContainText('still has its background');
+  // Pasting takes the same cutout the iPhone copies.
+  const sent: string[] = [];
+  page.on('request', (r) => { if (r.method() !== 'GET') sent.push(r.url()); });
+  await page.evaluate((b64) => {
+    const blob = new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { read: async () => [{ types: ['image/png'], getType: async () => blob }] } });
+  }, cutout);
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const line = page.getByRole('slider', { name: 'Line' });
+  await expect(line).toBeVisible();
+  const cutter = (await page.locator('.cutter').boundingBox())!;
+  await page.mouse.move(cutter.x + 40, cutter.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(cutter.x + 40, cutter.y + cutter.height * 0.25, { steps: 4 });
+  await page.mouse.up();
+  await expect(line).toHaveAttribute('aria-valuenow', '25');
+  await page.screenshot({ path: 'test-results/face-line.png' });
+  // Nothing leaves the phone before the line is accepted.
+  expect(sent).toEqual([]);
+  await page.getByRole('button', { name: 'Delete above the line' }).click();
+  const ask = page.getByRole('button', { name: 'How does this fit?' });
+  await expect(ask).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'test-results/worn-photo.png' });
+
+  // Every stored file is free of the face, also in the colors behind the see-through parts.
+  const { wears } = await state();
+  expect(wears[0].photo.width).toBe(1200);
+  expect(Math.abs(wears[0].photo.height - 1200)).toBeLessThan(12);
+  const links = await (await request.get(`${api}/photos/${wears[0].photo.id}/url`, { headers })).json() as Record<string, string>;
+  expect(Object.values(links).every(Boolean)).toBe(true);
+  for (const url of [links.url, links.thumbUrl]) {
+    const file = await (await request.get(url)).body();
+    const seen = await page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/jpeg;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+      const x = c.getContext('2d')!;
+      x.drawImage(img, 0, 0);
+      const { data } = x.getImageData(0, 0, c.width, c.height);
+      let [red, blue] = [0, 0];
+      for (let i = 0; i < data.length; i += 4) { if (data[i] > 170 && data[i + 1] < 90 && data[i + 2] < 90) red++; if (data[i + 2] > 200 && data[i] < 60) blue++; }
+      return { red, blue: blue > 1000 };
+    }, file.toString('base64'));
+    expect(seen).toEqual({ red: 0, blue: true });
+  }
+
+  // Claude sees the photo and which pieces are in it. What it says is saved only with a tap.
+  const chats: { messages: { photo?: string; itemIds?: string[] }[] }[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('/chat') && r.method() === 'POST') chats.push(r.postDataJSON()); });
+  await ask.click();
+  const offer = page.getByRole('group', { name: 'How White shirt fits' });
+  await expect(offer).toContainText('Too big: sleeves and length');
+  await expect(offer).toContainText('Now: Just right');
+  expect(chats[0].messages[0].itemIds).toEqual([items[0].id, items[1].id]);
+  expect(chats[0].messages[0].photo).toBeTruthy();
+  expect((await state()).items[0].fits).toBe('Just right');
+  await offer.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: 'test-results/chat-fits.png' });
+  await offer.getByRole('button', { name: 'Save' }).click();
+  await expect(offer.getByText('Saved')).toBeVisible();
+  await page.goto(`#/item/${items[0].id}`);
+  await expect(page.getByText('Too big: sleeves and length')).toBeVisible();
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await expect(page.getByRole('group', { name: 'Where' }).getByRole('button', { name: 'Length' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('group', { name: 'Fits me' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/fits-me.png' });
+  await page.getByRole('button', { name: 'Just right' }).click();
+  await expect(page.getByRole('group', { name: 'Where' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('definition').filter({ hasText: 'Just right' })).toBeVisible();
+
+  // Deleting the outfit says what else goes, and takes the photo with it.
+  await page.goto(`#/outfit/${id}`);
+  page.once('dialog', (d) => { expect(d.message()).toContain('Photos of you in it are deleted too'); void d.accept(); });
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(async () => (await request.get(links.url)).status()).toBe(404);
+});
+
 test('ask for today, around one piece, and about a photo, and keep a wish', async ({ browser, request }) => {
   test.setTimeout(90_000);
   const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
@@ -1296,7 +1434,7 @@ test('ask for today, around one piece, and about a photo, and keep a wish', asyn
   const jeans = page.url().split('/').pop();
   await page.getByRole('button', { name: 'Build around this' }).click();
   await expect(page.getByText('You said: Build outfits around my blue jeans')).toBeVisible();
-  expect(sent[1].messages.at(-1)).toMatchObject({ text: 'Build outfits around my blue jeans', itemId: jeans });
+  expect(sent[1].messages.at(-1)).toMatchObject({ text: 'Build outfits around my blue jeans', itemIds: [jeans] });
   await expect(page.locator('.asked').last()).toBeInViewport();
   await expect(page.locator('.asked').last().locator('.stage img')).toBeVisible();
 
@@ -1418,14 +1556,14 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
   await page.getByRole('link', { name: 'My style' }).click();
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   await page.getByLabel('Feet').fill('5');
-  await page.getByLabel('Inches').fill('10');
+  await page.getByLabel('Inches', { exact: true }).fill('10');
   await page.getByLabel('Preferences').fill('Relaxed fits\n'.repeat(9));
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByLabel('Feet')).toHaveValue('');
   await page.getByLabel('Feet').fill('5');
-  await page.getByLabel('Inches').fill('10');
+  await page.getByLabel('Inches', { exact: true }).fill('10');
   // Letters are ignored, and one box can be filled without the other.
-  await page.getByLabel('Waist').pressSequentially('3x2');
+  await page.getByRole('textbox', { name: 'Waist', exact: true }).pressSequentially('3x2');
   // Each box opens the right keyboard and only takes what makes sense in it.
   const boxes: [string, string, string, string][] = [['Weight', 'numeric', '16a5.', '165'], ['Shoe size', 'decimal', '10.55', '10.5'], ['Inches', 'decimal', '99', '9'], ['Inseam', 'numeric', '3000', '30']];
   for (const [name, keyboard, typed, taken] of boxes) {
@@ -1435,8 +1573,8 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
     await box.pressSequentially(typed);
     await expect(box).toHaveValue(taken);
   }
-  await page.getByLabel('Inches').fill('10');
-  await page.getByLabel('Inseam').fill('');
+  await page.getByLabel('Inches', { exact: true }).fill('10');
+  await page.getByRole('textbox', { name: 'Inseam', exact: true }).fill('');
   await page.getByLabel('Top size').selectOption('L');
   await page.getByLabel('Preferences').fill('Relaxed fits');
   await page.getByRole('button', { name: 'Save' }).click();
@@ -1462,11 +1600,11 @@ test('say what I like in My style, and the chat uses it', async ({ page }) => {
   await expect(page.getByText('Saved')).toBeVisible();
   await page.reload();
   await expect(page.getByLabel('Feet')).toHaveValue('5');
-  await expect(page.getByLabel('Inches')).toHaveValue('10');
-  await expect(page.getByLabel('Waist')).toHaveValue('32');
+  await expect(page.getByLabel('Inches', { exact: true })).toHaveValue('10');
+  await expect(page.getByRole('textbox', { name: 'Waist', exact: true })).toHaveValue('32');
   await expect(page.getByLabel('Top size')).toHaveValue('L');
-  await expect(page.getByLabel('Inseam')).toHaveValue('');
-  await page.getByLabel('Inseam').fill('30');
+  await expect(page.getByRole('textbox', { name: 'Inseam', exact: true })).toHaveValue('');
+  await page.getByRole('textbox', { name: 'Inseam', exact: true }).fill('30');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Saved')).toBeVisible();
   const { style } = await (await page.request.get(`${api}/items`, { headers: { authorization: `Bearer ${token}` } })).json();

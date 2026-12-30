@@ -35,6 +35,9 @@ if (!only || ['api', 'phone', 'backup'].includes(only)) {
     const db = new pg.Client({ connectionString: databaseUrl(t) });
     await db.connect();
     const { rowCount } = await db.query('delete from sign_in_failures');
+    // Made-up costs add up over many runs and would reach the monthly stop. Details left by a run that failed would confuse the next.
+    await db.query('delete from ai_usage');
+    await db.query('update style set height = null, weight = null, build = null, tops = null, bottoms = null, shoes = null, chest = null, waist = null, hips = null, inseam = null, preferences = null');
     await db.end();
     console.log(`Cleared ${rowCount} wrong passwords from earlier test runs on ${t}`);
   }));

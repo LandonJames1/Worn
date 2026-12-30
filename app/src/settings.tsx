@@ -106,7 +106,7 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
             {job.result && (
               <>
                 <p><b>Restored {plural(job.result.restored, 'item')}.</b>{job.result.outfits + job.result.trips > 0 && <span>{plural(job.result.outfits, 'outfit')} and {plural(job.result.trips, 'trip')} too</span>}{job.result.looks > 0 && <span>{plural(job.result.looks, 'photo')} in My style</span>}{job.result.here > 0 && <span>{plural(job.result.here, 'item')} already here</span>}</p>
-                {job.result.missed && <p role="alert">My style could not be fully restored: {job.result.missed}.</p>}
+                {job.result.missed && <p role="alert">My style and photos of you could not be fully restored: {job.result.missed}.</p>}
                 {job.result.failed.length > 0 && <p role="alert">{plural(job.result.failed.length, 'item')} could not be restored: {job.result.failed[0]}. Choose the same file again to retry.</p>}
               </>
             )}

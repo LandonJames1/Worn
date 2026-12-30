@@ -6,10 +6,12 @@ export type ChatTrip = { tripId: string | null; destination: string; startDate: 
 // Something to buy. search is what to look for in stores, and itemIds are pieces it would go with.
 export type ChatBuy = { name: string; note: string; search: string; itemIds: string[] };
 export const MOST_SEARCH = 100;
+// How a piece fits them, seen in a photo or said in the chat. It is only saved to the item if they tap the button. spots is where, such as "Shoulders, Sleeves".
+export type ChatFit = { itemId: string; fits: string; spots: string | null };
 // remember is something lasting they said about their taste. It is only added to My style if they tap the button.
-export type ChatAnswer = { text: string; cards: ChatCard[]; trip: ChatTrip | null; remember: string | null; buy: ChatBuy[] };
-// photo is something they are asking about, such as a jacket in a store, as a JPEG. itemId is the piece a question is about.
-export type ChatMessage = { role: 'user'; text: string; photo?: string | null; itemId?: string | null } | ({ role: 'assistant' } & ChatAnswer);
+export type ChatAnswer = { text: string; cards: ChatCard[]; trip: ChatTrip | null; remember: string | null; buy: ChatBuy[]; fits: ChatFit[] };
+// photo is something they are asking about, such as a jacket in a store, as a JPEG. itemIds are the pieces a question is about, or that they wear in the photo.
+export type ChatMessage = { role: 'user'; text: string; photo?: string | null; itemIds?: string[] } | ({ role: 'assistant' } & ChatAnswer);
 
 // The phone draws the closet as numbered sheets, so Claude can see every piece for the price of a few photos.
 export const SHEET = { across: 5, down: 4 };

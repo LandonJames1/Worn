@@ -323,3 +323,38 @@ select { display: block; width: 100%; min-height: 48px; margin-top: 6px; padding
 .look h2.gap { padding-bottom: 12px; }
 .chat .trip { font: 400 2.6rem/1.02 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .trip span { display: block; padding-top: 6px; color: var(--soft); font: 400 1rem/1.35 var(--sans); letter-spacing: 0; }
+
+/* How to measure. The tape is the only thing with a color of its own. */
+.pictures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; padding-top: 6px; }
+.pictures figure:first-child { grid-column: 1 / -1; }
+.pictures figure { margin: 0; }
+.pictures svg { display: block; width: 100%; background: var(--stage); }
+.pictures figure:first-child svg { height: 42dvh; max-height: 380px; }
+.pictures figcaption { padding-top: 7px; font-size: .9rem; line-height: 1.3; }
+.skin { fill: #f1e9e1; stroke: #3a3633; stroke-width: 1.6; stroke-linejoin: round; }
+.pictures .tape, .pictures .behind { fill: none; stroke: #c8102e; stroke-width: 3.4; stroke-linecap: round; }
+.pictures .behind { stroke-width: 1.6; stroke-dasharray: 3 4; }
+.pictures .end { fill: #c8102e; stroke: #fff; stroke-width: 1; }
+.pictures .mark { fill: #3a3633; }
+.pictures .floor, .pictures .wall, .pictures .seam { fill: none; stroke: #3a3633; stroke-width: 2; }
+.pictures .seam { stroke-width: 1.2; }
+.pictures .book { fill: #3a3633; }
+.pictures .cloth { fill: #56657d; stroke: #22293a; stroke-width: 1.6; stroke-linejoin: round; }
+.pictures .good, .pictures .bad { fill: none; stroke: #14532d; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.pictures .bad { stroke: #7f0a1c; }
+.guide ol, .guide ul { display: grid; gap: 10px; padding-left: 1.35em; line-height: 1.45; }
+.guide li::marker { font-weight: 600; }
+
+/* Measurements and photos of the owner */
+.about h2 { padding: 22px 0 0; font: 400 1.75rem/1.1 var(--display); }
+.measures .numbers { margin-bottom: 0; }
+.how { width: 100%; font-size: .9rem; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.set .stage { flex: none; width: 42px; }
+.offer .stage { flex: none; width: 52px; }
+.offer .kept { flex: none; }
+/* What is above the line is about to be deleted, so it is already hidden. */
+.cutter { position: relative; width: fit-content; margin: 8px auto 0; background: var(--stage); touch-action: none; user-select: none; -webkit-user-select: none; cursor: ns-resize; }
+.cutter img { display: block; max-width: 100%; max-height: 58dvh; pointer-events: none; -webkit-touch-callout: none; }
+.cover { position: absolute; inset: 0 0 auto; background: var(--ink); border-bottom: 3px solid #c8102e; }
+.grip { position: absolute; left: 50%; bottom: -24px; width: 72px; height: 44px; translate: -50% 0; }
+.grip::after { content: ''; position: absolute; inset: 14px 8px; background: #c8102e; border-radius: 8px; }

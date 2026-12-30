@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SUGGESTED, sayColors, splitColors } from '../../shared/lists';
 import type { Suggestion } from '../../shared/lists';
 import { ApiError, api, isSignedIn, loadFull } from './api';
-import type { Closet, Item, Photo } from './api';
+import type { Closet, Item, Photo, Shown } from './api';
 import { fit } from './cutout';
 
 // Big enough to show a pattern, a fabric's texture, or small print, and small enough to cost almost nothing.
@@ -57,14 +57,14 @@ export function inWords({ type, fit, sleeves, color, pattern, brand, size, mater
 }
 
 // A small temporary copy on plain gray, because a cutout's saved colors do not show its shape. The saved photo is not touched.
-async function smallCopy(photo: Photo) {
+export async function smallCopy(photo: Shown & { kind?: Photo['kind'] }) {
   const { color, mask } = await loadFull(photo);
   const urls = [color, mask].map((b) => b && URL.createObjectURL(b));
   const open = async (url: string) => { const img = new Image(); img.src = url; await img.decode(); return img; };
   const canvas = document.createElement('canvas');
   try {
     const [c, m] = await Promise.all(urls.map((u) => u && open(u)));
-    const { width, height } = fit((c as HTMLImageElement).naturalWidth, (c as HTMLImageElement).naturalHeight, SIDE[photo.kind]);
+    const { width, height } = fit((c as HTMLImageElement).naturalWidth, (c as HTMLImageElement).naturalHeight, SIDE[photo.kind ?? 'garment']);
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d')!;

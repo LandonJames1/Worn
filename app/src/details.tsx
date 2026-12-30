@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { COLORS, FIELDS, GROUPS, PATTERNS, MOST_COLORS, TEXT_LIMIT, choicesFor, joinColors, splitColors, suits } from '../../shared/lists';
-import type { Details, Field } from '../../shared/lists';
+import type { ByType, Details, Field } from '../../shared/lists';
 import { api } from './api';
 import type { Item } from './api';
 import { inWords, suggestedFor } from './suggest';
 import { Sheet, Swatch, message, plural } from './ui';
 
-export const LABEL: Record<Field, string> = { name: 'Name', type: 'Type', fit: 'Fit', sleeves: 'Sleeves', color: 'Color', pattern: 'Pattern', brand: 'Brand', size: 'Size', material: 'Material' };
+export const LABEL: Record<Field, string> = { name: 'Name', type: 'Type', fit: 'Fit', sleeves: 'Sleeves', color: 'Color', pattern: 'Pattern', brand: 'Brand', size: 'Size', fits: 'Fits me', spots: 'Where', material: 'Material' };
 
 // Edits one item or many. Only the fields you touch are changed.
 export function DetailsSheet({ items, close, saved }: { items: Item[]; close: () => void; saved: (count: number) => Promise<void> }) {
@@ -18,9 +18,9 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
   const typeIn = (s: Partial<Details>, i: Item) => ('type' in s ? s.type : i.type);
   // A fit chosen for a shirt is dropped if the type is then changed to jeans.
   const tidy = (s: Partial<Details>) => Object.fromEntries(Object.entries(s).filter(([f, v]) => !v || items.every((i) => suits(f as Field, v, typeIn(s, i)))));
-  const change = (f: Field, v: string | null) => setSet((s) => tidy({ ...s, [f]: v }));
+  const change = (f: Field, v: string | null) => setSet((s) => tidy({ ...s, [f]: v, ...(f === 'fits' ? { spots: null } : {}) }));
   // Only what makes sense for every item being edited.
-  const shared = (f: 'fit' | 'sleeves') => choicesFor(f, typeIn(set, items[0])).filter((v) => items.every((i) => choicesFor(f, typeIn(set, i)).includes(v)));
+  const shared = (f: ByType) => choicesFor(f, typeIn(set, items[0])).filter((v) => items.every((i) => choicesFor(f, typeIn(set, i)).includes(v)));
   const changed = FIELDS.filter((f) => f in set);
   // Offered only when Claude suggests the same for every item being edited.
   const offers = items.map(suggestedFor);
@@ -33,8 +33,8 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
   const choices = (f: Field, list: readonly string[], swatch = false) => (
     <div className="choices" role="group" aria-label={LABEL[f]}>
       {list.map((v) => {
-        // Several colors can be on at once, in the order they were tapped.
-        const colors = f === 'color' ? splitColors(value(f)) : null;
+        // Several colors, or places, can be on at once, in the order they were tapped.
+        const colors = f === 'color' || f === 'spots' ? splitColors(value(f)) : null;
         const on = colors ? colors.includes(v) : value(f) === v;
         return (
           <button key={v} className="choice" aria-pressed={on} disabled={!!colors && !on && colors.length >= MOST_COLORS}
@@ -79,7 +79,10 @@ export function DetailsSheet({ items, close, saved }: { items: Item[]; close: ()
       {(['fit', 'sleeves'] as const).map((f) => shared(f).length > 0 && <div key={f}>{heading(f)}{choices(f, shared(f))}</div>)}
       {heading('color')}{choices('color', Object.keys(COLORS), true)}
       {heading('pattern')}{choices('pattern', PATTERNS)}
-      {(['brand', 'size', 'material'] as const).map((f) => text(f))}
+      {(['brand', 'size'] as const).map((f) => text(f))}
+      {shared('fits').length > 0 && <>{heading('fits')}{choices('fits', shared('fits'))}</>}
+      {!!value('fits') && value('fits') !== 'Just right' && shared('spots').length > 0 && <>{heading('spots')}{choices('spots', shared('spots'))}</>}
+      {text('material')}
     </Sheet>
   );
 }

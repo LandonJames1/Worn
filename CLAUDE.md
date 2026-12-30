@@ -25,6 +25,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Open and closed pieces, approved 2026-12-29: built, waiting for the owner to test. Tested with one real open jacket photo from the owner, over drawn clothes.
 - Ties, approved 2026-12-29: built, waiting for the owner to test. Tested with drawings only.
 - Wore this, Today's outfit, Should I buy this, Build around this, and the wish list, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up answers, so Claude's real advice and its cost are not checked yet.
+- How it fits me, measurements, and a photo of the owner in the outfit, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up answers and a drawn stand-in for a person, so Claude's real advice, its cost, and pasting a cutout on the iPhone are not checked yet.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -60,6 +61,10 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Should I buy this: a photo can be added to a chat message, from the camera or the camera roll. Sent without words, it asks "Should I buy this?". The photo is not saved.
 - Build around this, on an item's page, asks Claude in the chat for outfits with that exact piece.
 - The wish list is in Settings. Things Claude suggests buying are added with a button. It keeps the store links that Show photos found, so they are not paid for twice. It is included in backups, and so is what was worn.
+- Fits me: an item can be marked Too small, Just right, or Too big, and where: shoulders, chest, waist, hips, sleeves, or length. It can be set on several items at once and is optional. Claude uses it, with the brand and size, to advise on sizes, and says so when it has nothing to go on. A photo of a store's size chart can be added in the chat.
+- Body measurements are in My style: chest, waist, hips, and inseam, in inches, all optional. Each has How to measure, with detailed steps and pictures. The pictures are drawings.
+- A photo of the owner can be added to a day marked Wore this, one per day. "How does this fit?" sends it to Claude in the chat. Claude then offers to save how each piece fits, which only happens with a tap.
+- The owner's face and background must never leave the phone in those photos. The iPhone's own cutout removes the background, and the app refuses a photo that still has one. The owner places a line, and everything above it is deleted, not blurred, before uploading.
 - Not every outfit needs a jacket. Claude adds one only when the weather, occasion, or look calls for it, and the jacket button only shows when there is one over a top. Claude adds accessories from the closet whenever they suit the outfit.
 - Those photos are found with Claude's own web search, on the same key. The owner does not want another service, account, or key added.
 - The owner dislikes using an outside weather service. Open-Meteo stays for now, but it has to be changed later. One option is Claude's web search, at about 1 to 3 cents a lookup and less exact. Ask before choosing.
@@ -87,7 +92,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Offline: my closet and packing lists can be viewed offline, view only.
 - A filter for items with missing details.
 - Items can have an optional name, so I can search for something specific. Names are set one item at a time.
-- No help text anywhere: no instructions, tips, or explanations on any screen. Only status, errors, and questions before deleting or restoring.
+- No help text anywhere: no instructions, tips, or explanations on any screen. The one exception, which the owner asked for, is How to measure. Only status, errors, and questions before deleting or restoring.
 - Pop-ups show at the top of the screen for 1.5 seconds, or 3 if they have Undo or a long message. The upload message clears itself after 3.
 - Nothing on a page touches the edges of the screen, least of all photos.
 - Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from a small solid button, "54 to review", between the closet's name and its count. It is as tall as the count and stands on the same line. It must stay solid, because plain text blended in too much. It shows when something is waiting. Archive is in Settings.
@@ -155,6 +160,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - `/Worn/test/` still serves the old Worn Test app, which shows the same closet. Remove it once the owner says they use the Worn icon.
 - `dev` (Neon branch `dev`): automated tests only. The server tests use it.
 - `restore` (Neon branch `restore-check`): automated tests only, with its own separate photo storage. The phone tests use it, so they can run alongside the server tests. The backup test then restores into it from `dev` and compares every detail and file.
+- `scripts/test.mjs` clears made-up Claude costs in both before each run, because they once added up to the $5 stop and failed the tests.
 - Neither ever has a Claude key. They use made-up answers from `api/fake-claude.ts`, so tests cost nothing.
 
 ### Commands
@@ -167,7 +173,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 
 ### Data tables
 
-- Items: name, type, fit, sleeves, color, pattern, brand, size, material, main photo, archived or not
+- Items: name, type, fit, sleeves, color, pattern, brand, size, how it fits the owner and where, material, main photo, archived or not
 - Photos: which item it belongs to, garment, label, or open, color and shape files with sizes, which photo it replaced
 - Groupings: what each "Same item" changed, so it can be undone
 - Suggestions: what Claude suggested for a photo, kept apart from the item
@@ -177,6 +183,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - Style: one row with what the owner says about themselves
 - Looks: photos of outfits they like, with a note and the names of their groups. A group exists as long as a photo is in it. The photo is in Photos, without an item
 - Wears: a day an outfit was worn, its name then, and the rating. Wear items: the pieces worn that day
+- Wear photos: which photo of the owner belongs to which day. The photo is in Photos, without an item
 - Wishes: things to buy, with search words, the pieces each goes with, and what was found in stores
 - Packing list: worked out from the trip's outfits and items. Only the checked items are stored
 
@@ -227,6 +234,8 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Each sheet of 6 outfits they like adds about half a cent to the first message of a chat, so 60 photos add about 4 to 5 cents.
 - Outfits they like are drawn 6 to a sheet, labeled "Look 1" and so on, and reused like the closet sheets. What is written in My style is sent fresh each time, so editing it does not make the closet cost full price again.
 - The same photo can be in the closet and in My style, because it gets a different id in each.
+- Photos of the owner: `app/src/fitphoto.tsx` draws only what is below the line onto a new picture, and only that is uploaded. A photo counts as having no background when at least 5% of it is see-through. Safari only allows pasting if it is asked for directly in the tap. Deleting the day, the outfit, or the photo deletes the files. They are in backups, from version 8.
+- Changing an item's type clears places that the new type cannot have, and Just right clears all of them. "Same item" takes how it fits and where from the same item, never a mix.
 - Restoring My style from a backup only fills blanks and adds missing photos.
 - Chat photos are shrunk to 1120 pixels and sent again with each later message, so only the newest 3 are kept. Send waits until a photo is ready.
 - Deploy one area at a time. Two at once can both try to renew the Neon sign-in, and one fails.

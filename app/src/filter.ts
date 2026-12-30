@@ -1,12 +1,12 @@
-import { CHOICES, FIELDS, GROUPS, applies, groupOfType, splitColors } from '../../shared/lists';
+import { CHOICES, FIELDS, GROUPS, SUGGESTED, applies, groupOfType, splitColors } from '../../shared/lists';
 import type { Field } from '../../shared/lists';
 import type { Item } from './api';
 
-export const FACETS = ['group', 'type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size'] as const;
+export const FACETS = ['group', 'type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size', 'fits'] as const;
 export type Facet = (typeof FACETS)[number];
-export const CAN_MISS = FIELDS.filter((f) => f !== 'type' && f !== 'name');
+export const CAN_MISS = FIELDS.filter((f) => f !== 'type' && f !== 'name' && f !== 'spots');
 export type View = { text: string; missing: Field[]; unworn: boolean } & Record<Facet, string[]>;
-export const EVERYTHING: View = { text: '', missing: [], unworn: false, group: [], type: [], fit: [], sleeves: [], color: [], pattern: [], brand: [], size: [] };
+export const EVERYTHING: View = { text: '', missing: [], unworn: false, group: [], type: [], fit: [], sleeves: [], color: [], pattern: [], brand: [], size: [], fits: [] };
 
 export const groupOf = (item: Item) => groupOfType(item.type);
 
@@ -15,7 +15,7 @@ const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f'’]/g, 
 const same = (a: string, b: string) => plain(a) === plain(b);
 const searchable = (item: Item) => {
   // What Claude suggested counts until something else is entered, so an item can be found before it is reviewed.
-  const words = [groupOf(item), ...FIELDS.map((f) => item[f] || item.suggestion?.[f])].filter(Boolean).join(' ');
+  const words = [groupOf(item), ...SUGGESTED.map((f) => item[f] || item.suggestion?.[f])].filter(Boolean).join(' ');
   // "Buc-ee's" is also found by "bucees", and "Old Navy" by "oldnavy".
   const brand = plain(item.brand || item.suggestion?.brand || '').replace(/[^\p{L}\p{N}]/gu, '');
   return `${plain(words)} ${words.toLowerCase()} ${brand}`;

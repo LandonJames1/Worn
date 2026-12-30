@@ -30,8 +30,8 @@ export function usedIn({ outfits, trips }: Closet, ids: string[]) {
 }
 
 // Asks Claude something from another page, and goes to the chat to show the answer.
-export function askClaude({ chat, say }: Pick<Shared, 'chat' | 'say'>, text: string, itemId?: string) {
-  if (chat.start(text, itemId)) location.hash = '#/chat';
+export function askClaude({ chat, say }: Pick<Shared, 'chat' | 'say'>, text: string, about?: Parameters<Chat['start']>[1]) {
+  if (chat.start(text, about)) location.hash = '#/chat';
   else say({ text: 'Claude is still answering' });
 }
 
@@ -174,7 +174,7 @@ export function ArchivePage(props: Shared) {
 }
 
 const facetName = (f: Facet) => (f === 'group' ? 'Kind' : LABEL[f]);
-const missingLabel = (f: Field) => `No ${LABEL[f].toLowerCase()}`;
+const missingLabel = (f: Field) => (f === 'fits' ? 'Fit on me not set' : `No ${LABEL[f].toLowerCase()}`);
 
 function FilterSheet({ items, view, setView, close }: { items: Item[]; view: View; setView: (v: View) => void; close: () => void }) {
   const n = items.filter((i) => matches(i, view)).length;

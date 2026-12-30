@@ -6,8 +6,8 @@ import type { APIRequestContext, Page } from '@playwright/test';
 const BUILT_FOR = process.env.VITE_API_URL!;
 const DEV = process.env.WORN_DEV_URL!;
 const EMPTY = process.env.WORN_RESTORE_URL!;
-type Saved = { items: { id: string; name: string | null; photos: { id: string }[] }[]; outfits: { id: string }[]; trips: { id: string }[]; wears: { id: string }[]; wishes: { id: string }[]; style: object; looks: { id: string; note: string | null }[] };
-const NO_STYLE = { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, preferences: null };
+type Saved = { items: { id: string; name: string | null; photos: { id: string }[] }[]; outfits: { id: string }[]; trips: { id: string }[]; wears: { id: string; photo: { id: string } | null }[]; wishes: { id: string }[]; style: object; looks: { id: string; note: string | null }[] };
+const NO_STYLE = { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, chest: null, waist: null, hips: null, inseam: null, preferences: null };
 
 async function helper(request: APIRequestContext, base: string) {
   let token = '';
@@ -38,7 +38,7 @@ async function helper(request: APIRequestContext, base: string) {
       expect(await saved()).toEqual({ items: [], outfits: [], trips: [], wears: [], wishes: [], style: NO_STYLE, looks: [] });
     },
     // A fingerprint of every stored file, so a single changed byte shows up.
-    files: async () => Object.fromEntries(await Promise.all((await saved().then((s) => [...s.items.flatMap((i) => i.photos), ...s.looks])).map(async ({ id }) => {
+    files: async () => Object.fromEntries(await Promise.all((await saved().then((s) => [...s.items.flatMap((i) => i.photos), ...s.looks, ...s.wears.flatMap((w) => w.photo ?? [])])).map(async ({ id }) => {
       const links = Object.entries(await get(`/photos/${id}/url`) as Record<string, string | null>);
       return [id, await Promise.all(links.map(async ([k, url]) => {
         if (!url) return `${k} none`;
@@ -81,7 +81,7 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   await page.locator('input[accept="image/*"]').setInputFiles(pictures.map((b, i) => ({ name: `${i}.png`, mimeType: 'image/png', buffer: Buffer.from(b, 'base64') })));
   await expect(page.getByText('8 of 8 photos uploaded')).toBeVisible({ timeout: 40_000 });
   const ids = (await dev.saved()).items.map((i) => i.id);
-  await dev.post('/items/details', { itemIds: [ids[0]], set: { name: "Dad's “old” jacket, café 🧥", type: 'Jacket', fit: 'Boxy', color: 'Brown, Tan', pattern: 'Plaid', brand: 'Gap', size: 'M', material: '100% wool' } });
+  await dev.post('/items/details', { itemIds: [ids[0]], set: { name: "Dad's “old” jacket, café 🧥", type: 'Jacket', fit: 'Boxy', fits: 'Too big', spots: 'Shoulders, Sleeves', color: 'Brown, Tan', pattern: 'Plaid', brand: 'Gap', size: 'M', material: '100% wool' } });
   await dev.post('/items/details', { itemIds: [ids[1], ids[2]], set: { type: 'Shirt', sleeves: 'Long sleeve' } });
   await dev.post('/items/group', { itemIds: ids.slice(0, 3) });
   await dev.post('/items/archive', { itemIds: [ids[3]], archived: true });
@@ -101,13 +101,22 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   await dev.post('/outfits/delete', { id: gone });
   await dev.post('/wishes/save', { id: crypto.randomUUID(), name: 'Navy Blazer', note: 'For dinners', search: 'navy blazer', itemIds: [ids[4]], products: [{ name: 'B', store: 's.example', price: null, url: 'https://s.example/b', photo: 'https://s.example/b.jpg' }] });
   // My style, with a photo that is also in the closet.
-  await dev.post('/style', { height: '5′10″', preferences: 'Relaxed fits\nNo “skinny” jeans' });
+  await dev.post('/style', { height: '5′10″', chest: '40.5 in', preferences: 'Relaxed fits\nNo “skinny” jeans' });
   await page.goto('#/style');
   const liked = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Add outfit photos' }).click();
   await (await liked).setFiles([1, 2].map((n) => ({ name: `${n}.png`, mimeType: 'image/png', buffer: Buffer.from(pictures[n], 'base64') })));
   await expect(page.getByText('2 of 60')).toBeVisible({ timeout: 20_000 });
   await dev.post('/looks/note', { id: (await dev.saved()).looks[0].id, note: 'The café look', groups: ['Été', 'Fancy'] });
+  // A photo of what was worn, with its shape.
+  await page.goto(`#/outfit/${outfit}`);
+  await page.reload();
+  await page.getByRole('region', { name: 'Worn' }).getByRole('button').click();
+  await page.getByRole('button', { name: 'Add a photo of you' }).click();
+  await page.getByLabel('Photo of you', { exact: true }).last().setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(pictures[2], 'base64') });
+  await page.getByRole('button', { name: 'Delete above the line' }).click();
+  await expect(page.getByRole('button', { name: 'Delete photo' })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   // Replace a photo through the app, so an earlier photo is part of the backup too.
   await page.goto('#/review');
   await page.reload();
@@ -120,7 +129,7 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
 
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Make a backup' }).click();
-  await expect(page.getByText('Backup ready: 6 items, 11 photos')).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByText('Backup ready: 6 items, 12 photos')).toBeVisible({ timeout: 40_000 });
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save backup file' }).click();
   const file = info.outputPath('backup.zip');
@@ -132,6 +141,7 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   expect(before.style).toMatchObject({ height: '5′10″', shoes: null });
   expect(before.outfits).toMatchObject([{ name: 'Première', itemIds: [ids[4], ids[0]] }]);
   expect(before.wears).toMatchObject([{ outfitId: outfit, itemIds: [ids[4], ids[0]] }, { outfitId: null, name: 'Old one', rating: 'fine' }]);
+  expect(before.wears[0].photo).toBeTruthy();
   expect(before.wishes).toHaveLength(1);
   expect(before.trips).toMatchObject([{ destination: 'Québec', packedIds: [ids[0]] }]);
 

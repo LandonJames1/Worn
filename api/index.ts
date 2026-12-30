@@ -5,8 +5,8 @@ import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { FIELDS, SUGGESTED, TEXT_LIMIT, TYPES, allowed, choicesFor, sayColors, suits } from '../shared/lists';
-import type { Field, Suggestion } from '../shared/lists';
+import { BY_TYPE, FIELDS, SUGGESTED, TEXT_LIMIT, TYPES, allowed, choicesFor, sayColors, sayFit, suits } from '../shared/lists';
+import type { ByType, Field, Suggestion } from '../shared/lists';
 import { MONTHLY_LIMIT_DOLLARS, NOTHING, VERSION, claudeReady, explain, suggestDetails } from './claude';
 import type { PhotoKind, Usage } from './claude';
 import { chat } from './chat';
@@ -194,7 +194,9 @@ const fixMain = (db: Db, itemIds: string[]) => db.query(
 
 // Outfits and trips. An item that was grouped into another is shown as the item it became part of,
 // so undoing "Same item" also puts outfits and trips back as they were.
-async function plans(): Promise<Plans> {
+type WearPhoto = { id: string; width: number | null; height: number | null; cutout: boolean; thumb: string; mask: string | null };
+type Planned = Omit<Plans, 'wears'> & { wears: (Wear & { photo: WearPhoto | null })[] };
+async function plans(): Promise<Planned> {
   const [merged, outfits, trips, wears, wishes] = await Promise.all([
     pool.query('select id, merged_into from items where merged_into is not null'),
     pool.query(
@@ -209,7 +211,9 @@ async function plans(): Promise<Plans> {
          from trips t order by created_at desc, id`),
     pool.query(
       `select id, outfit_id as "outfitId", name, worn_on::text as "wornOn", rating, to_json(created_at) #>> '{}' as "createdAt",
-              array(select item_id::text from wear_items where wear_id = w.id order by position, item_id) as "itemIds"
+              array(select item_id::text from wear_items where wear_id = w.id order by position, item_id) as "itemIds",
+              (select json_build_object('id', p.id, 'width', p.width, 'height', p.height, 'cutout', p.mask_key is not null, 'thumb', p.thumb_key, 'mask', p.thumb_mask_key)
+                 from wear_photos x join photos p on p.id = x.photo_id where x.wear_id = w.id) as photo
          from wears w order by worn_on desc, created_at desc, id`),
     pool.query(
       `select id, name, note, search, products, to_json(created_at) #>> '{}' as "createdAt",
@@ -233,7 +237,7 @@ async function plans(): Promise<Plans> {
 async function myStyle(db: Db = pool): Promise<Style> {
   return (await db.query(`select ${STYLE.join(', ')} from style`)).rows[0] ?? NO_STYLE;
 }
-type LookRow = BackupLook & { groups: string[]; thumb: string; mask: string | null };
+type LookRow = BackupLook & { note: string | null; groups: string[]; thumb: string; mask: string | null };
 async function myLooks(): Promise<LookRow[]> {
   return (await pool.query(
     `select p.id, l.note, l.groups, p.width, p.height, p.mask_key is not null as cutout, to_json(l.created_at) #>> '{}' as "createdAt", p.thumb_key as thumb, p.thumb_mask_key as mask
@@ -306,7 +310,10 @@ app.get('/items', async (c) => {
   const looks = await Promise.all((await myLooks()).map(async (p) => ({
     id: p.id, note: p.note, groups: p.groups, width: p.width, height: p.height, thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
   })));
-  return c.json({ items: rows, ...planned, style: await myStyle(), looks, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES },
+  const wears = await Promise.all(planned.wears.map(async ({ photo: p, ...w }) => ({
+    ...w, photo: p && { id: p.id, width: p.width, height: p.height, thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)) },
+  })));
+  return c.json({ items: rows, ...planned, wears, style: await myStyle(), looks, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES },
     ai: { ready: claudeReady, spent: await spentThisMonth(), limit: MONTHLY_LIMIT_DOLLARS } });
 });
 
@@ -403,13 +410,27 @@ async function addLook(id: string, sizes: number[], look: unknown): Promise<stri
 app.post('/uploads/:id/complete', async (c) => {
   const id = c.req.param('id');
   if (!isUuid(id)) return fail(c, 400, 'Bad photo');
-  const { itemId: joins, kind, replaces, look } = await readBody(c);
+  const { itemId: joins, kind, replaces, look, wear } = await readBody(c);
+  if (wear !== undefined && !isUuid(wear)) return fail(c, 400, 'Bad photo');
   if ((joins !== undefined && !isUuid(joins)) || (replaces !== undefined && !isUuid(replaces))) return fail(c, 400, 'Bad item');
   const files = await arrived(id);
   if ('error' in files) return fail(c, files.status, files.error);
   if (look) {
     const problem = await addLook(id, files.sizes, look);
     return problem ? fail(c, 409, problem) : c.json({ ok: true });
+  }
+  if (wear) {
+    // A photo of the owner in what they wore. One for each day an outfit was worn.
+    const added = await transaction(async (db) => {
+      const { rows: [day] } = await db.query('select id from wears where id = $1 for update', [wear]);
+      const { rows: [row] } = await db.query('select uploaded_at from photos where id = $1 for update', [id]);
+      const { rows: [has] } = await db.query('select photo_id from wear_photos where wear_id = $1', [wear]);
+      if (!day || !row || has || row.uploaded_at) return has?.photo_id === id;
+      await db.query('update photos set full_bytes = $2, thumb_bytes = $3, mask_bytes = $4, thumb_mask_bytes = $5, uploaded_at = now() where id = $1', [id, ...files.sizes]);
+      await db.query('insert into wear_photos (photo_id, wear_id) values ($1, $2)', [id, wear]);
+      return true;
+    });
+    return added ? c.json({ ok: true }) : fail(c, 409, 'That day already has a photo, or is no longer here');
   }
   const ok = await transaction(async (db) => {
     const { rows: [row] } = await db.query('select uploaded_at from photos where id = $1 for update', [id]);
@@ -471,10 +492,15 @@ app.post('/items/details', async (c) => {
       `update items set ${set.map(([f], i) => (onlyBlank ? `${f} = case when ${f} is null or ${f} = $${i + 2 + set.length} then $${i + 2} else ${f} end` : `${f} = $${i + 2}`)).join(', ')}, updated_at = now()
         where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [ids, ...set.map(([, v]) => v), ...(onlyBlank ? olds : [])]);
     // A shirt's fit or sleeves mean nothing once it is marked as a bag.
-    const pairs = (field: 'fit' | 'sleeves') => TYPES.flatMap((t) => choicesFor(field, t).map((v) => `${t}/${v}`));
+    const pairs = (field: ByType) => TYPES.flatMap((t) => choicesFor(field, t).map((v) => `${t}/${v}`));
     await db.query(
-      `update items set fit = case when type || '/' || fit = any($2) then fit end, sleeves = case when type || '/' || sleeves = any($3) then sleeves end
-        where id = any($1::uuid[]) and merged_into is null and archived_at is null and type is not null`, [ids, pairs('fit'), pairs('sleeves')]);
+      `update items set fit = case when type || '/' || fit = any($2) then fit end, sleeves = case when type || '/' || sleeves = any($3) then sleeves end,
+              fits = case when type || '/' || fits = any($4) then fits end
+        where id = any($1::uuid[]) and merged_into is null and archived_at is null and type is not null`, [ids, pairs('fit'), pairs('sleeves'), pairs('fits')]);
+    // Where it is off only means something next to "Too small" or "Too big".
+    await db.query(
+      `update items set spots = null where id = any($1::uuid[]) and merged_into is null and archived_at is null and spots is not null
+          and (fits is null or fits = 'Just right' or type is not null and exists (select 1 from unnest(string_to_array(spots, ', ')) s where type || '/' || s <> all($2)))`, [ids, pairs('spots')]);
     return rowCount;
   });
   return c.json({ changed });
@@ -601,6 +627,12 @@ app.post('/items/group', async (c) => {
     const { rows: photos } = await db.query('select id, item_id from photos where item_id = any($1::uuid[])', [rest.map((r) => r.id)]);
     const filled: Partial<Record<Field, string>> = {};
     for (const f of FIELDS) {
+      // Where it is off belongs to the same answer as how it fits, so both come from one item.
+      if (f === 'spots') {
+        const from = keep.fits ? null : rest.find((r) => r.fits && suits('fits', r.fits, keep.type ?? filled.type));
+        if (from?.spots && suits(f, from.spots, keep.type ?? filled.type)) filled.spots = from.spots;
+        continue;
+      }
       const value = keep[f] ? null : rest.find((r) => r[f] && suits(f, r[f], keep.type ?? filled.type))?.[f];
       if (value) filled[f] = value;
     }
@@ -669,50 +701,57 @@ app.post('/photos/:id/split', async (c) => {
   return newId ? c.json({ id: newId }) : fail(c, 409, 'That photo is already on its own');
 });
 
+// Removes photos and items, inside a transaction. Gives the ids of every photo that went.
+async function erase(db: Db, photoIds: string[], itemIds: string[]): Promise<string[]> {
+  const { rows: items } = await db.query(
+    `select id from items where id = any($1::uuid[]) or id in (select item_id from photos where id = any($2::uuid[]))
+      order by id for update`, [itemIds, photoIds]);
+  const touched = items.map((i) => i.id);
+  const { rows: photos } = await db.query(
+    `with recursive gone as (
+       select id, replaces_photo_id from photos where uploaded_at is not null and (item_id = any($1::uuid[]) or id = any($2::uuid[]))
+       union
+       select p.id, p.replaces_photo_id from photos p join gone g on p.id = g.replaces_photo_id
+     ) select id, full_key, thumb_key, mask_key, thumb_mask_key from photos where id in (select id from gone)`, [itemIds, photoIds]);
+  if (!photos.length) return [];
+  const ids = photos.map((p) => p.id);
+  await db.query('update items set main_photo_id = null, updated_at = now() where main_photo_id = any($1::uuid[])', [ids]);
+  await db.query('update photos set replaces_photo_id = null where replaces_photo_id = any($1::uuid[])', [ids]);
+  await db.query('delete from photos where id = any($1::uuid[])', [ids]);
+  await fixMain(db, touched);
+  // Remove emptied items, along with the empty records of anything once merged into them.
+  await db.query(
+    `with recursive gone as (
+       select i.id from items i where i.id = any($1::uuid[]) and not exists (select 1 from photos p where p.item_id = i.id)
+       union
+       select m.id from items m join gone g on m.merged_into = g.id
+     ) delete from items where id in (select id from gone)`, [touched]);
+  // A day with none of its clothes left says nothing, so it goes, along with its photo.
+  const { rows: alone } = await db.query(
+    `delete from photos where id in (select x.photo_id from wear_photos x where not exists (select 1 from wear_items i where i.wear_id = x.wear_id))
+     returning id, full_key, thumb_key, mask_key, thumb_mask_key`);
+  photos.push(...alone);
+  ids.push(...alone.map((p) => p.id));
+  await db.query('delete from wears w where not exists (select 1 from wear_items i where i.wear_id = w.id)');
+  // Files go last. If this fails, the database change is undone and deleting can be tried again.
+  const keys = photos.flatMap((p) => [p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key]).filter(Boolean).map((Key: string) => ({ Key }));
+  for (let i = 0; i < keys.length; i += 1000) {
+    const res = await s3.send(new DeleteObjectsCommand({ Bucket: BUCKET, Delete: { Objects: keys.slice(i, i + 1000), Quiet: true } }));
+    if (res.Errors?.length) throw new Error(`Could not delete ${res.Errors.length} photo files`);
+  }
+  return ids;
+}
+
 // Permanent. The app asks the owner to confirm first. Deleting a photo also deletes the earlier ones it replaced.
 // An item is removed once its last photo is gone.
 app.post('/delete', async (c) => {
   const body = await readBody(c);
   const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v)] : []);
-  const photoIds = list(body.photoIds);
-  const itemIds = list(body.itemIds);
+  const photoIds = list(body.photoIds) as string[];
+  const itemIds = list(body.itemIds) as string[];
   const count = photoIds.length + itemIds.length;
   if (!count || count > 200 || ![...photoIds, ...itemIds].every(isUuid)) return fail(c, 400, 'Pick something to delete');
-  const deleted = await transaction(async (db) => {
-    const { rows: items } = await db.query(
-      `select id from items where id = any($1::uuid[]) or id in (select item_id from photos where id = any($2::uuid[]))
-        order by id for update`, [itemIds, photoIds]);
-    const touched = items.map((i) => i.id);
-    const { rows: photos } = await db.query(
-      `with recursive gone as (
-         select id, replaces_photo_id from photos where uploaded_at is not null and (item_id = any($1::uuid[]) or id = any($2::uuid[]))
-         union
-         select p.id, p.replaces_photo_id from photos p join gone g on p.id = g.replaces_photo_id
-       ) select id, full_key, thumb_key, mask_key, thumb_mask_key from photos where id in (select id from gone)`, [itemIds, photoIds]);
-    if (!photos.length) return [];
-    const ids = photos.map((p) => p.id);
-    await db.query('update items set main_photo_id = null, updated_at = now() where main_photo_id = any($1::uuid[])', [ids]);
-    await db.query('update photos set replaces_photo_id = null where replaces_photo_id = any($1::uuid[])', [ids]);
-    await db.query('delete from photos where id = any($1::uuid[])', [ids]);
-    await fixMain(db, touched);
-    // Remove emptied items, along with the empty records of anything once merged into them.
-    await db.query(
-      `with recursive gone as (
-         select i.id from items i where i.id = any($1::uuid[]) and not exists (select 1 from photos p where p.item_id = i.id)
-         union
-         select m.id from items m join gone g on m.merged_into = g.id
-       ) delete from items where id in (select id from gone)`, [touched]);
-    // A day with none of its clothes left says nothing.
-    await db.query('delete from wears w where not exists (select 1 from wear_items i where i.wear_id = w.id)');
-    // Files go last. If this fails, the database change is undone and deleting can be tried again.
-    const keys = photos.flatMap((p) => [p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key]).filter(Boolean).map((Key: string) => ({ Key }));
-    for (let i = 0; i < keys.length; i += 1000) {
-      const res = await s3.send(new DeleteObjectsCommand({ Bucket: BUCKET, Delete: { Objects: keys.slice(i, i + 1000), Quiet: true } }));
-      if (res.Errors?.length) throw new Error(`Could not delete ${res.Errors.length} photo files`);
-    }
-    return ids;
-  });
-  return c.json({ photoIds: deleted });
+  return c.json({ photoIds: await transaction((db) => erase(db, photoIds, itemIds)) });
 });
 
 // Everything needed to rebuild the closet, except the photo files, which the app downloads one by one.
@@ -726,7 +765,13 @@ app.get('/export', async (c) => {
       where i.merged_into is null
       group by i.id order by i.created_at, i.id`);
   const looks = (await myLooks()).map(({ thumb: _t, mask: _m, ...look }) => look);
-  return c.json({ app: 'Worn', version: 7, savedAt: new Date().toISOString(), items: rows, ...(await plans()), style: await myStyle(), looks } satisfies Backup);
+  const planned = await plans();
+  const wears = planned.wears.map(({ photo, ...w }) => {
+    if (!photo) return { ...w, photo };
+    const { thumb: _t, mask: _m, ...kept } = photo;
+    return { ...w, photo: kept };
+  });
+  return c.json({ app: 'Worn', version: 8, savedAt: new Date().toISOString(), items: rows, ...planned, wears, style: await myStyle(), looks } satisfies Backup);
 });
 
 // Reads one item from a backup, or gives null if anything about it is not as expected.
@@ -810,7 +855,8 @@ function readChat(v: unknown): ChatMessage[] | null {
     const said = text(m?.text);
     if (i % 2 === 0) {
       if (m?.role !== 'user' || !said || said.length > MOST_CHARS || (m.photo && !isJpeg(m.photo))) return null;
-      return { role: 'user', text: said, photo: m.photo || null, itemId: isUuid(m.itemId) ? m.itemId : null };
+      // An app that has not updated yet sends one itemId.
+      return { role: 'user', text: said, photo: m.photo || null, itemIds: idList(m.itemIds ?? (m.itemId ? [m.itemId] : []), 100) ?? [] };
     }
     if (m?.role !== 'assistant' || said.length > 20_000 || !Array.isArray(m.cards) || m.cards.length > 50) return null;
     const cards = (m.cards as Record<string, unknown>[]).map((k) => ({
@@ -822,7 +868,11 @@ function readChat(v: unknown): ChatMessage[] | null {
     const buy = (Array.isArray(m.buy) ? m.buy.slice(0, 3) as Record<string, unknown>[] : []).map((b) => ({
       name: text(b?.name).slice(0, 80), note: text(b?.note).slice(0, 1000), search: text(b?.search).slice(0, MOST_SEARCH), itemIds: idList(b?.itemIds, 1000) ?? [],
     }));
-    return { role: 'assistant', text: said, cards, trip, remember: text(m.remember).slice(0, MOST_NOTE) || null, buy };
+    const fits = (Array.isArray(m.fits) ? m.fits.slice(0, 100) as Record<string, unknown>[] : []).flatMap((f) => {
+      const [fit, spots] = [text(f?.fits), text(f?.spots)];
+      return isUuid(f?.itemId) && allowed('fits', fit) ? [{ itemId: f.itemId, fits: fit, spots: spots && allowed('spots', spots) ? spots : null }] : [];
+    });
+    return { role: 'assistant', text: said, cards, trip, remember: text(m.remember).slice(0, MOST_NOTE) || null, buy, fits };
   });
   if (read.filter((m) => m?.role === 'user' && m.photo).length > MOST_PHOTOS) return null;
   return read.every((m) => m !== null) ? read : null;
@@ -982,6 +1032,8 @@ app.post('/chat', async (c) => {
   ]);
   // What the owner entered, then what Claude guessed for the blanks, marked as a guess.
   const known = new Map<string, string>(rows.map((i) => [i.id, FIELDS.flatMap((f) => {
+    if (f === 'spots') return [];
+    if (f === 'fits') return i.fits ? [`fits me: ${sayFit(i)}`] : [];
     const value = i[f] ?? guesses.get(i.id)?.suggestion?.[f];
     return value ? [`${f}: ${f === 'color' ? sayColors(value) : value}${i[f] ? '' : '?'}`] : [];
   }).join('; ') || 'No details yet']));
@@ -990,7 +1042,7 @@ app.post('/chat', async (c) => {
     try {
       const paid = (u: Usage) => pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
         ['chat', u.model, u.input, u.output, u.dollars]);
-      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, outfits, trips, wears, style, lookSheets,
+      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, types: new Map(rows.map((i) => [i.id, i.type ?? guesses.get(i.id)?.suggestion?.type ?? null])), outfits, trips, wears, style, lookSheets,
         looks: lookIds.map((id) => looks.find((l) => l.id === id) ?? null) });
       const spent = await spentThisMonth();
       return answer ? { ...answer, spent } : { error: refused ? 'Claude would not answer that. Try asking another way.' : 'Claude did not finish its answer. Try again.', spent };
@@ -1091,8 +1143,13 @@ for (const table of ['outfits', 'trips', 'wears', 'wishes']) {
   app.post(`/${table}/delete`, async (c) => {
     const { id } = await readBody(c);
     if (!isUuid(id)) return fail(c, 400, 'Nothing to delete');
-    await pool.query(`delete from ${table} where id = $1`, [id]);
-    return c.json({ ok: true });
+    const photoIds = await transaction(async (db) => {
+      // Photos of the owner go with the day they belong to, and with its outfit, because nothing would show them any longer.
+      const { rows } = await db.query('select x.photo_id as id from wear_photos x join wears w on w.id = x.wear_id where w.id = $1 or w.outfit_id = $1', [id]);
+      await db.query(`delete from ${table} where id = $1`, [id]);
+      return rows.length ? erase(db, rows.map((r) => r.id), []) : [];
+    });
+    return c.json({ ok: true, photoIds });
   });
 }
 // "Wore this". A new one copies the outfit's pieces. Sending it again changes the day or how they liked it, and nothing else.

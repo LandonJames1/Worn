@@ -533,7 +533,7 @@ test('chat plans a trip around the weather there, and only suggests it', async (
 test('My style reaches the chat, holds its limits, and stays out of the closet', async () => {
   type Mine = { style: Record<string, string | null>; looks: { id: string; note: string | null; groups: string[]; thumbUrl: string }[]; items: unknown[] };
   const mine = async () => (await (await call('/items')).json()) as Mine;
-  const blank = { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, preferences: null };
+  const blank = { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, chest: null, waist: null, hips: null, inseam: null, preferences: null };
   const old = await mine();
   if (old.looks.length) await call('/delete', { photoIds: old.looks.map((l) => l.id) });
   expect((await call('/style', blank)).status).toBe(200);
@@ -688,7 +688,7 @@ test('what was worn is remembered, reaches the chat, and outlives the outfit', a
   const earlier = [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'x', cards: [] }];
   const echo = async (...args: Parameters<typeof ask>) => JSON.parse((await (await ask(...args)).json() as { text: string }).text) as { photos: number; about?: string; now: string };
   const told = await echo({ itemId: b, photo: sheet }, earlier);
-  expect(told).toMatchObject({ photos: 1, about: 'This is about piece 2.' });
+  expect(told).toMatchObject({ photos: 1, about: 'In this photo I am wearing piece 2.' });
   expect(told.now).toContain('What I marked as worn, newest first:\n- Tuesday 2026-12-22: 2, 1\n- Monday 2026-12-21: 2, 1 (Loved it)\nTimes each piece was worn: 1 (2), 2 (2)');
   const plain = await echo({ itemId: crypto.randomUUID() }, earlier);
   expect([plain.photos, plain.about]).toEqual([0, undefined]);
@@ -705,6 +705,90 @@ test('what was worn is remembered, reaches the chat, and outlives the outfit', a
   expect(await seen()).toMatchObject({ wears: [{ id: wear, rating: 'no' }], worn: [{ times: 1 }, { times: 1 }] });
   await call('/delete', { itemIds: [a, b] });
   expect((await seen()).wears).toEqual([]);
+}, 60_000);
+
+test('how a piece fits is saved, follows its type, and reaches the chat', async () => {
+  const [a, b, c] = await Promise.all([upload(), upload(), upload()].map(async (p) => (await itemOf(await p)).id));
+  type Fit = { id: string; fits: string | null; spots: string | null };
+  const now = async (id: string) => { const i = (await items() as unknown as Fit[]).find((x) => x.id === id)!; return [i.fits, i.spots]; };
+  const set = async (id: string, to: object) => (await call('/items/details', { itemIds: [id], set: to })).status;
+  expect(await set(a, { type: 'Shirt', brand: 'Gap', fits: 'Too big', spots: 'Shoulders, Sleeves' })).toBe(200);
+  expect(await now(a)).toEqual(['Too big', 'Shoulders, Sleeves']);
+  for (const bad of [{ fits: 'Huge' }, { spots: 'Ears' }, { spots: 'Waist, Waist' }]) expect(await set(a, bad)).toBe(400);
+  // Sleeves mean nothing on jeans, and a place means nothing once it fits.
+  await set(a, { type: 'Jeans' });
+  expect(await now(a)).toEqual(['Too big', null]);
+  await set(a, { spots: 'Waist' });
+  await set(a, { fits: 'Just right' });
+  expect(await now(a)).toEqual(['Just right', null]);
+  await set(a, { type: 'Bag' });
+  expect(await now(a)).toEqual([null, null]);
+  await set(a, { type: 'Shirt' });
+  await set(b, { type: 'Shirt', fits: 'Too small', spots: 'Chest' });
+
+  await call('/style', { chest: '40 in', waist: null });
+  const sheet = Buffer.from(jpeg).toString('base64');
+  type Answer = { text: string; fits: { itemId: string; fits: string; spots: string | null }[] };
+  const ask = async (...messages: object[]) => (await (await call('/chat', { itemIds: [a, b], sheets: [sheet], today: '2026-12-28', messages })).json()) as Answer;
+  const first = { role: 'user', text: 'fake:fits', photo: sheet, itemIds: [a, b] };
+  const { fits } = await ask(first);
+  // Places that do not belong to a shirt, repeats, and pieces that are not there are dropped.
+  expect(fits).toEqual([{ itemId: a, fits: 'Too big', spots: 'Sleeves, Length' }, { itemId: b, fits: 'Just right', spots: null }]);
+  const echo = JSON.parse((await ask(first, { role: 'assistant', text: 'x', cards: [], fits }, { ...first, text: 'fake:echo' })).text);
+  expect(echo.about).toBe('In this photo I am wearing pieces 1, 2.');
+  expect(echo.pieces[1]).toBe('2. type: Shirt; fits me: Too small: chest');
+  expect(echo.now).toContain('Body measurement, chest: 40 in');
+  expect(JSON.parse(echo.before).fits).toEqual([{ item: 1, fits: 'Too big', spots: ['Sleeves', 'Length'] }, { item: 2, fits: 'Just right', spots: [] }]);
+  // Nothing was changed by the chat. Joining two items takes the whole answer from one of them.
+  expect(await now(a)).toEqual([null, null]);
+  await call('/items/group', { itemIds: [a, b] });
+  expect(await now(a)).toEqual(['Too small', 'Chest']);
+  await call('/style', { chest: null });
+  await call('/delete', { itemIds: [a, c] });
+}, 60_000);
+
+test('a photo of what was worn is private, one a day, and never outlives its day', async () => {
+  const send = async (wear: string, expected = 200) => {
+    const id = crypto.randomUUID();
+    const links = await (await call('/uploads', { id, width: 10, height: 10 })).json() as { fullUrl: string; thumbUrl: string };
+    await Promise.all([put(links.fullUrl), put(links.thumbUrl)]);
+    expect((await call(`/uploads/${id}/complete`, { wear })).status).toBe(expected);
+    return id;
+  };
+  const item = (await itemOf(await upload())).id;
+  const [outfit, one, two]: string[] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  await call('/outfits/save', { id: outfit, name: 'Dinner', itemIds: [item] });
+  await call('/wears/save', { id: one, outfitId: outfit, wornOn: '2026-12-20', rating: null });
+  await call('/wears/save', { id: two, outfitId: outfit, wornOn: '2026-12-21', rating: null });
+  const before = (await items()).length;
+  const first = await send(one);
+  await send(one, 409);
+  await send(crypto.randomUUID(), 409);
+  const second = await send(two);
+  type Seen = { wears: { id: string; photo: { id: string; thumbUrl: string } | null }[] };
+  const photos = async () => Object.fromEntries((await (await call('/items')).json() as Seen).wears.filter((w) => [one, two].includes(w.id)).map((w) => [w.id, w.photo]));
+  const seen = await photos();
+  expect([seen[one]!.id, seen[two]!.id]).toEqual([first, second]);
+  // It is not clothing, and it opens only through a signed link.
+  expect((await items()).length).toBe(before);
+  expect((await fetch(seen[one]!.thumbUrl)).status).toBe(200);
+  expect([401, 403]).toContain((await fetch(seen[one]!.thumbUrl.split('?')[0])).status);
+  // The files go when the photo is deleted, when the day is removed, and when the outfit or its clothes are deleted.
+  await call('/delete', { photoIds: [first] });
+  expect((await photos())[one]).toBeNull();
+  expect((await fetch(seen[one]!.thumbUrl)).status).toBe(404);
+  const again = await send(one);
+  const link = async (id: string) => (await (await call(`/photos/${id}/url`)).json() as { url: string }).url;
+  const url = await link(again);
+  await call('/wears/delete', { id: one });
+  expect((await fetch(url)).status).toBe(404);
+  await call('/outfits/delete', { id: outfit });
+  expect(await photos()).toEqual({ [two]: null });
+  expect((await fetch(seen[two]!.thumbUrl)).status).toBe(404);
+  const last = await link(await send(two));
+  await call('/delete', { itemIds: [item] });
+  expect((await fetch(last)).status).toBe(404);
+  expect(await photos()).toEqual({});
 }, 60_000);
 
 test('the wish list keeps what to buy, and only secure addresses', async () => {

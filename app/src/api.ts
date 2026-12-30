@@ -1,5 +1,5 @@
 import type { Details, Suggestion } from '../../shared/lists';
-import type { Plans } from '../../shared/plans';
+import type { Plans, Wear } from '../../shared/plans';
 import type { Place } from '../../shared/weather';
 import { NO_STYLE } from '../../shared/style';
 import type { Style } from '../../shared/style';
@@ -17,7 +17,9 @@ export type Shown = Omit<Version, 'kind'>;
 export type Look = Shown & { note: string | null; groups: string[] };
 export type Photo = Version & { earlier: Version[] };
 export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[]; suggestion?: Suggestion | null; guess?: Pick<Suggestion, 'brand' | 'material'> | null; toAsk?: string[]; news?: boolean; worn?: { times: number; last: string } | null };
-export type Closet = { items: Item[]; storage: { used: number; limit: number }; ai?: { ready: boolean; spent: number; limit: number }; style: Style; looks: Look[] } & Plans;
+// photo is of the owner in what they wore, without their face or the background.
+export type Worn = Wear & { photo?: Shown | null };
+export type Closet = { items: Item[]; storage: { used: number; limit: number }; ai?: { ready: boolean; spent: number; limit: number }; style: Style; looks: Look[]; wears: Worn[] } & Omit<Plans, 'wears'>;
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -119,7 +121,7 @@ export async function keepForOffline(closet: Closet) {
     await cache.put(CLOSET_KEY, new Response(JSON.stringify(closet)));
     if (!isSignedIn()) return void (await clearPhotos());
     const saved = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
-    const photos: Shown[] = [...closet.items.flatMap((i) => i.photos), ...closet.looks];
+    const photos: Shown[] = [...closet.items.flatMap((i) => i.photos), ...closet.looks, ...(closet.wears ?? []).flatMap((w) => w.photo ?? [])];
     const known = new Set([...photos.map((p) => p.id), ...closet.items.flatMap((i) => i.photos.flatMap((p) => p.earlier.map((e) => e.id)))]);
     // Remove photos that were deleted from another device.
     for (const path of saved) {
