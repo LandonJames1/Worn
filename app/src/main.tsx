@@ -13,6 +13,7 @@ import { MOST_LOOKS } from '../../shared/style';
 import { OutfitEditor, OutfitPage, OutfitsPage } from './outfits';
 import { SettingsPage } from './settings';
 import { TripItems, TripOutfits, TripPage, TripsPage } from './trips';
+import { FillPage, IdeaPage, IdeasPage } from './ideas';
 import { DislikesPage } from './dislikes';
 import { WishesPage } from './wishes';
 import { useSuggestions } from './suggest';
@@ -176,10 +177,10 @@ function App() {
       input.current.click();
     }
   };
-  const [, kind, id, part] = hash.match(/^#\/(item|outfit|trip)\/([\w-]+)(?:\/(\w+))?$/) ?? [];
-  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/outfits', '#/archive': '#/settings', '#/settings': '#/settings', '#/style': '#/settings', '#/wishes': '#/settings', '#/dislikes': '#/settings', '#/chat': '#/chat' } as Record<string, string>;
+  const [, kind, id, part] = hash.match(/^#\/(item|outfit|trip|idea)\/([\w-]+)(?:\/([\w-]+))?$/) ?? [];
+  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/outfits', '#/ideas': '#/outfits', '#/archive': '#/settings', '#/settings': '#/settings', '#/style': '#/settings', '#/wishes': '#/settings', '#/dislikes': '#/settings', '#/chat': '#/chat' } as Record<string, string>;
   const item = kind === 'item' ? closet?.items.find((i) => i.id === id) : undefined;
-  const page = kind === 'outfit' || kind === 'trip' ? '#/outfits' : pages[hash] ?? '#/';
+  const page = kind === 'outfit' || kind === 'trip' || kind === 'idea' ? '#/outfits' : pages[hash] ?? '#/';
   const waiting = closet?.items.filter((i) => !i.type && !i.archived).length ?? 0;
   // Tapping the page you are already on goes back to its top.
   const tab = (href: string, name: string, icon: IconName, badge = 0) => (
@@ -189,7 +190,7 @@ function App() {
   );
   const shared: Shared | null = closet && { closet, update, reload, say: setToast, offline, panel, helper, adding: running, add, view, setView, chat };
   const show = (p: Shared) => {
-    const gone = <div className="empty"><p>That is no longer here.</p><a className="main" href={kind === 'trip' ? '#/trips' : page}>Go back</a></div>;
+    const gone = <div className="empty"><p>That is no longer here.</p><a className="main" href={kind === 'trip' ? '#/trips' : kind === 'idea' ? '#/ideas' : page}>Go back</a></div>;
     if (kind === 'item') return <ItemPage key={id} {...p} item={item} />;
     if (kind === 'outfit') {
       if (id === 'new') return <OutfitEditor key="new" {...p} />;
@@ -204,7 +205,13 @@ function App() {
       if (part === 'outfits' && !offline) return <TripOutfits key={hash} {...p} trip={trip} />;
       return <TripPage key={id} {...p} trip={trip} />;
     }
-    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/settings': SettingsPage, '#/style': StylePage, '#/wishes': WishesPage, '#/dislikes': DislikesPage, '#/chat': ChatPage }[hash] ?? ClosetPage;
+    if (kind === 'idea') {
+      const idea = p.closet.ideas.find((i) => i.id === id);
+      const piece = idea?.unowned.find((u) => u.id === part);
+      if (!idea) return gone;
+      return piece && !offline ? <FillPage key={hash} {...p} idea={idea} piece={piece} /> : <IdeaPage key={id} {...p} idea={idea} />;
+    }
+    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/ideas': IdeasPage, '#/settings': SettingsPage, '#/style': StylePage, '#/wishes': WishesPage, '#/dislikes': DislikesPage, '#/chat': ChatPage }[hash] ?? ClosetPage;
     return <Page {...p} />;
   };
   return (

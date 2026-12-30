@@ -11,7 +11,7 @@ async function signIn(page: Page) {
 }
 const tab = (page: Page, name: string | RegExp) => page.getByRole('navigation').getByRole('link', { name });
 const openSettings = async (page: Page) => { await tab(page, 'Settings').click(); };
-const openTrips = async (page: Page) => { await tab(page, 'Outfits').click(); await page.getByRole('group', { name: 'Outfits or trips' }).getByRole('link', { name: /Trips/ }).click(); };
+const openTrips = async (page: Page) => { await tab(page, 'Outfits').click(); await page.getByRole('group', { name: 'Outfits, ideas, or trips' }).getByRole('link', { name: /Trips/ }).click(); };
 const toReview = async (page: Page) => { await tab(page, /Closet/).click(); await page.getByRole('link', { name: 'to review' }).click(); };
 const photoAction = async (page: Page, name: string) => {
   await page.getByRole('button', { name: 'Photos', exact: true }).click();
@@ -33,10 +33,11 @@ test.beforeAll(async ({ request }) => {
 });
 test.beforeEach(async ({ request }) => {
   const headers = { authorization: `Bearer ${token}` };
-  const { items, outfits, trips, wears, wishes, dislikes, looks } = await (await request.get(`${api}/items`, { headers })).json();
+  const { items, outfits, trips, wears, wishes, dislikes, ideas, looks } = await (await request.get(`${api}/items`, { headers })).json();
   for (const { id } of wears) await request.post(`${api}/wears/delete`, { headers, data: { id } });
   for (const { id } of wishes) await request.post(`${api}/wishes/delete`, { headers, data: { id } });
   for (const { id } of dislikes) await request.post(`${api}/dislikes/delete`, { headers, data: { id } });
+  for (const { id } of ideas) await request.post(`${api}/ideas/delete`, { headers, data: { id } });
   await request.post(`${api}/style`, { headers, data: { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, chest: null, waist: null, hips: null, inseam: null, preferences: null } });
   if (looks.length) await request.post(`${api}/delete`, { headers, data: { photoIds: looks.map((l: { id: string }) => l.id) } });
   for (const { id } of outfits) await request.post(`${api}/outfits/delete`, { headers, data: { id } });
@@ -1567,6 +1568,93 @@ test('say that an outfit from the chat is not for me, and why', async ({ page, r
   await expect(page.getByText('Trip saved')).toBeVisible();
   const { trips, outfits } = await state();
   expect([trips[0].outfitIds, outfits]).toEqual([[], []]);
+});
+
+test('outfits with pieces I do not own are drawn, saved as ideas, and become outfits', async ({ browser, request }) => {
+  test.setTimeout(90_000);
+  // The service worker would hide the made-up store below.
+  const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
+  await page.route(/\.example\/photos\//, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="40"><rect width="30" height="40" fill="navy"/></svg>' }));
+  let searches = 0;
+  page.on('request', (r) => { if (r.url().endsWith('/products') && r.method() === 'POST') searches++; });
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 3, 'cutout'));
+  await uploaded(page, 3);
+  await details(request, [{ type: 'Shirt', color: 'White' }, { type: 'Jeans', color: 'Blue' }, { type: 'Shoes', color: 'Brown' }]);
+  const headers = { authorization: `Bearer ${token}` };
+  const state = async () => (await request.get(`${api}/items`, { headers })).json();
+  await page.goto('#/ideas');
+  await page.reload();
+  await expect(page.getByText('No ideas yet.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New ideas' })).toBeVisible();
+  await tab(page, 'Chat').click();
+  await page.getByLabel('Message', { exact: true }).fill('fake:ideas');
+  await page.getByRole('button', { name: 'Send' }).click();
+  const look = page.getByRole('region', { name: 'New Shirt' });
+  await expect(look.getByLabel('Light Blue Oxford Shirt, not owned')).toBeVisible();
+  // The drawn shirt and the real jeans are in one picture. It cannot be worn yet.
+  await expect(look.locator('.figure > span')).toHaveCount(2);
+  await expect(look.locator('.figure img[src^="data:image/svg"]')).toHaveCount(1);
+  await expect(look.getByRole('button', { name: 'Wore this' })).toHaveCount(0);
+  await look.scrollIntoViewIfNeeded();
+  await look.evaluate((e) => e.scrollIntoView());
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: 'test-results/idea-chat.png' });
+  const all = page.getByRole('region', { name: 'All New' });
+  await expect(all.locator('.figure > span')).toHaveCount(4);
+  await all.getByRole('button', { name: 'Jacket off' }).click();
+  await expect(all.locator('.figure > span')).toHaveCount(3);
+  await all.getByRole('button', { name: 'Jacket on' }).click();
+  await all.evaluate((e) => e.scrollIntoView());
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'test-results/idea-new.png' });
+
+  await look.getByRole('button', { name: 'Save idea' }).click();
+  await expect(page.getByText('Idea saved')).toBeVisible();
+  const piece = look.getByRole('region', { name: 'Light Blue Oxford Shirt' });
+  await piece.getByRole('button', { name: 'Add to wish list' }).click();
+  await expect(piece.getByRole('link', { name: 'Open wish list' })).toBeVisible();
+  expect((await state()).wishes).toMatchObject([{ name: 'Light Blue Oxford Shirt', search: "men's light blue oxford shirt" }]);
+  // Photos found once are kept with the idea and the wish.
+  await piece.getByRole('button', { name: 'Show photos' }).click();
+  await expect(piece.locator('a.tile')).toHaveCount(3);
+  await expect.poll(async () => { const s = await state(); return [s.ideas[0].unowned[0].products?.length > 0, s.wishes[0].products?.length > 0]; }).toEqual([true, true]);
+  await look.getByRole('link', { name: 'Open saved idea' }).click();
+  await expect(page.getByRole('heading', { name: 'New Shirt' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Light Blue Oxford Shirt' }).locator('a.tile')).toHaveCount(3);
+  expect(searches).toBe(1);
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: 'test-results/idea.png', fullPage: true });
+  await tab(page, 'Outfits').click();
+  await page.getByRole('link', { name: 'Ideas, 1' }).click();
+  await expect(page.getByRole('button', { name: 'New Shirt, 1 not owned' })).toBeVisible();
+  await expect(page.locator('.figure > span')).toHaveCount(2);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'test-results/ideas.png' });
+
+  // Tapping the drawn piece picks the real one. Only shirts are shown at first.
+  await page.getByRole('button', { name: 'New Shirt, 1 not owned' }).click();
+  await page.getByRole('button', { name: 'Light Blue Oxford Shirt, not owned' }).click();
+  await expect(page.getByRole('heading', { name: 'Light Blue Oxford Shirt' })).toBeVisible();
+  await expect(tiles(page)).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await tiles(page).click();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Now an outfit')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New Shirt' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Wore this' })).toBeVisible();
+  const { ideas, outfits, items } = await state();
+  expect(ideas).toEqual([]);
+  expect(outfits).toMatchObject([{ name: 'New Shirt', itemIds: [items[1].id, items[0].id] }]);
+
+  // An outfit of only drawn pieces can be turned down, and is listed with its picture.
+  await tab(page, 'Chat').click();
+  await expect(look.getByRole('link', { name: 'Open saved outfit' })).toBeVisible();
+  await all.getByRole('button', { name: 'Not for me' }).click();
+  await all.getByRole('button', { name: 'Too dressy' }).click();
+  await expect(all.getByRole('button', { name: 'Show photos' })).toHaveCount(0);
+  await page.goto('#/dislikes');
+  await expect(all.locator('.figure > span')).toHaveCount(4);
 });
 
 test('plan a trip in the chat, save it, and add to it', async ({ browser, request }) => {

@@ -27,6 +27,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Wore this, Today's outfit, Should I buy this, Build around this, and the wish list, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up answers, so Claude's real advice and its cost are not checked yet.
 - How it fits me, measurements, and a photo of the owner in the outfit, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up answers and a drawn stand-in for a person, so Claude's real advice, its cost, and pasting a cutout on the iPhone are not checked yet.
 - Not for me, on outfits Claude suggests, approved 2026-12-30: built, waiting for the owner to test. Tested with made-up answers, so how well Claude follows it is not checked yet.
+- Outfits with pieces the owner does not own, and Ideas, approved 2026-12-30: built, waiting for the owner to test. Tested with made-up answers, so Claude's real ideas and their cost are not checked yet.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -59,6 +60,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - Tie is a type, under Accessories. A tie's only photo is of it tied, with a knot and nothing around the neck, made in Gemini. The owner swaps it in with Replace this photo. In an outfit with a Shirt, it hangs from the collar to the waist, over the shirt and under everything else. A shirt with a tie stays closed. Claude suggests a tie only with a collared shirt, for something dressy or when asked.
 - Wore this: one button on an outfit marks it as worn today, with an optional rating: Loved it, Fine, or Not for me. The day and rating can be changed later under Worn on the outfit's page. An item's page shows how often it was worn, and Filter has "Not worn yet". A record keeps the pieces worn that day, even if the outfit is changed or deleted later. Claude sees it, learns from the ratings, and avoids repeating an outfit within 7 days.
 - Not for me is a button on every outfit Claude suggests in the chat, also in trip plans. One tap saves it, and why is optional: a reason from a list, or their own words. Claude is told not to suggest it or one nearly the same again, and to learn from the reason, but it can still use the pieces. It waits until asked for a replacement. Disliked outfits are listed in Settings, where they can be removed, and are in backups. Saving a trip leaves out its disliked outfits.
+- When the owner asks, Claude can suggest outfits with pieces they do not own, or made entirely of them. Otherwise it only uses the closet. Those that need one new piece come first. Each such piece is a simple drawing in its color with a dashed edge, marked Not owned, and has Show photos and Add to wish list. These outfits are saved as ideas, in Outfits between Outfits and Trips, never among the outfits. Tapping a drawn piece picks the real one from the closet, and after the last one the idea becomes a normal outfit. Trip plans only use clothes they own.
 - Today's outfit is a button on the Outfits page and in an empty chat. It asks Claude in the chat for 2 or 3 outfits. An outfit Claude suggests has a Wore this button, which also saves it.
 - Should I buy this: a photo can be added to a chat message, from the camera or the camera roll. Sent without words, it asks "Should I buy this?". The photo is not saved.
 - Build around this, on an item's page, asks Claude in the chat for outfits with that exact piece.
@@ -97,7 +99,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - No help text anywhere: no instructions, tips, or explanations on any screen. The one exception, which the owner asked for, is How to measure. Only status, errors, and questions before deleting or restoring.
 - Pop-ups show at the top of the screen for 1.5 seconds, or 3 if they have Undo or a long message. The upload message clears itself after 3.
 - Nothing on a page touches the edges of the screen, least of all photos.
-- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from a small solid button, "54 to review", between the closet's name and its count. It is as tall as the count and stands on the same line. It must stay solid, because plain text blended in too much. It shows when something is waiting. Archive is in Settings.
+- Navigation is a bottom bar that never moves, like Instagram: Closet, Outfits, Add, Chat, Settings. Ideas and trips are part of the Outfits page, with a switch at the top. No back arrows or buttons at the top that scroll away. Review opens from a small solid button, "54 to review", between the closet's name and its count. It is as tall as the count and stands on the same line. It must stay solid, because plain text blended in too much. It shows when something is waiting. Archive is in Settings.
 - The bottom bar never rides up on top of the keyboard. It is hidden only while the keyboard is open.
 - An item's page title is its name, or a description such as "White T-shirt" if it has none. The name is not repeated in the details.
 - Item, outfit, and trip pages have one row of matching buttons. Every photo action is in one list under Photos.
@@ -187,6 +189,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - Wears: a day an outfit was worn, its name then, and the rating. Wear items: the pieces worn that day
 - Wear photos: which photo of the owner belongs to which day. The photo is in Photos, without an item
 - Dislikes: outfits from the chat that were turned down, with why and how many pieces they had. Dislike items: those pieces
+- Ideas: outfits with pieces not owned yet, which are described in one field. Idea items: the pieces they do own
 - Wishes: things to buy, with search words, the pieces each goes with, and what was found in stores
 - Packing list: worked out from the trip's outfits and items. Only the checked items are stored
 
@@ -238,6 +241,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Outfits they like are drawn 6 to a sheet, labeled "Look 1" and so on, and reused like the closet sheets. What is written in My style is sent fresh each time, so editing it does not make the closet cost full price again.
 - The same photo can be in the closet and in My style, because it gets a different id in each.
 - A disliked outfit that lost a piece is still told to Claude, with how many pieces are gone, so what is left is not taken for the problem. Claude gets the newest 80. Backups include them from version 9.
+- Pieces that are not owned are drawn by `app/src/drawn.ts` and measured and arranged like photos. A wish for one has the same id as the piece, so photos found once are kept in both. An idea and the outfit it becomes have the same id, and a backup never brings the idea back beside its outfit. Backups include ideas from version 10.
 - Photos of the owner: `app/src/fitphoto.tsx` draws only what is below the line onto a new picture, and only that is uploaded. A photo counts as having no background when at least 5% of it is see-through. Safari only allows pasting if it is asked for directly in the tap. Deleting the day, the outfit, or the photo deletes the files. They are in backups, from version 8.
 - Changing an item's type clears places that the new type cannot have, and Just right clears all of them. "Same item" takes how it fits and where from the same item, never a mix.
 - Restoring My style from a backup only fills blanks and adds missing photos.

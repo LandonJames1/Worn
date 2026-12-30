@@ -1,5 +1,8 @@
+import type { Unowned } from './plans';
+
 // An outfit can be saved with one tap. "items" just shows some clothes, such as five shirts that are nearly the same.
-export type ChatCard = { kind: 'outfit' | 'items'; name: string; note: string; itemIds: string[] };
+export type ChatCard = { kind: 'outfit' | 'items'; name: string; note: string; itemIds: string[]; unowned: Unowned[] };
+// unowned are pieces of an outfit that they do not own. They only ever come with an outfit, and not in a trip.
 // A planned trip. Its outfits are the outfit cards of the same answer. itemIds are extra pieces to bring.
 // tripId is set when this adds to a trip that is already saved.
 export type ChatTrip = { tripId: string | null; destination: string; startDate: string | null; endDate: string | null; itemIds: string[] };

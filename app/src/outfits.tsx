@@ -70,13 +70,14 @@ export function Chooser({ heading, closet, start, least = 0, header, worn, save,
   );
 }
 
-// Outfits and trips share one page, with a switch between them.
-export const PlansHead = ({ closet, on }: { closet: Closet; on: 'outfits' | 'trips' }) => (
+// Outfits, ideas, and trips share one page, with a switch between them.
+const PLANS = { outfits: 'Outfits', ideas: 'Ideas', trips: 'Trips' };
+export const PlansHead = ({ closet, on }: { closet: Closet; on: 'outfits' | 'ideas' | 'trips' }) => (
   <>
     <h1><span>Outfits</span></h1>
-    <div className="switch" role="group" aria-label="Outfits or trips">
-      {(['outfits', 'trips'] as const).map((k) => (
-        <a key={k} href={`#/${k}`} aria-label={`${k === 'trips' ? 'Trips' : 'Outfits'}, ${closet[k].length}`} aria-current={on === k ? 'true' : undefined}>{k === 'trips' ? 'Trips' : 'Outfits'}<small>{closet[k].length}</small></a>
+    <div className="switch" role="group" aria-label="Outfits, ideas, or trips">
+      {(['outfits', 'ideas', 'trips'] as const).map((k) => (
+        <a key={k} href={`#/${k}`} aria-label={`${PLANS[k]}, ${closet[k].length}`} aria-current={on === k ? 'true' : undefined}>{PLANS[k]}<small>{closet[k].length}</small></a>
       ))}
     </div>
   </>

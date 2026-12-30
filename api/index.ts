@@ -15,8 +15,8 @@ import { MOST_CHARS, MOST_PHOTOS, MOST_SEARCH, MOST_SHEETS, PER_SHEET } from '..
 import type { ChatMessage } from '../shared/chat';
 import { findPlaces, forecast } from './weather';
 import type { Place } from '../shared/weather';
-import { MOST_REASON, RATINGS, timesWorn } from '../shared/plans';
-import type { Dislike, Outfit, Plans, Trip, Wear, Wish } from '../shared/plans';
+import { MOST_REASON, MOST_UNOWNED, RATINGS, timesWorn } from '../shared/plans';
+import type { Dislike, Idea, Outfit, Plans, Trip, Unowned, Wear, Wish } from '../shared/plans';
 import type { Product } from '../shared/shop';
 import type { Backup, BackupItem, BackupLook, BackupPhoto } from '../shared/backup';
 import { LOOKS_PER_SHEET, MOST_GROUPS, MOST_GROUP_NAME, MOST_LOOKS, MOST_NOTE, MOST_PREFERENCES, NO_STYLE, STYLE, sameGroup } from '../shared/style';
@@ -197,7 +197,7 @@ const fixMain = (db: Db, itemIds: string[]) => db.query(
 type WearPhoto = { id: string; width: number | null; height: number | null; cutout: boolean; thumb: string; mask: string | null };
 type Planned = Omit<Plans, 'wears'> & { wears: (Wear & { photo: WearPhoto | null })[] };
 async function plans(): Promise<Planned> {
-  const [merged, outfits, trips, wears, wishes, dislikes] = await Promise.all([
+  const [merged, outfits, trips, wears, wishes, dislikes, ideas] = await Promise.all([
     pool.query('select id, merged_into from items where merged_into is not null'),
     pool.query(
       `select id, name, to_json(created_at) #>> '{}' as "createdAt",
@@ -220,9 +220,13 @@ async function plans(): Promise<Planned> {
               array(select item_id::text from wish_items where wish_id = w.id order by position, item_id) as "itemIds"
          from wishes w order by created_at desc, id`),
     pool.query(
-      `select id, name, reason, to_json(created_at) #>> '{}' as "createdAt", pieces - (select count(*)::int from dislike_items where dislike_id = d.id) as missing,
+      `select id, name, reason, unowned, to_json(created_at) #>> '{}' as "createdAt", pieces - (select count(*)::int from dislike_items where dislike_id = d.id) as missing,
               array(select item_id::text from dislike_items where dislike_id = d.id order by position, item_id) as "itemIds"
          from dislikes d order by created_at desc, id`),
+    pool.query(
+      `select id, name, note, unowned, to_json(created_at) #>> '{}' as "createdAt",
+              array(select item_id::text from idea_items where idea_id = i.id order by position, item_id) as "itemIds"
+         from ideas i order by created_at desc, id`),
   ]);
   const into = new Map<string, string>(merged.rows.map((r) => [r.id, r.merged_into]));
   const now = (ids: string[]) => [...new Set(ids.map((id) => {
@@ -235,6 +239,7 @@ async function plans(): Promise<Planned> {
     wears: wears.rows.map((w) => ({ ...w, itemIds: now(w.itemIds) })),
     wishes: wishes.rows.map((w) => ({ ...w, itemIds: now(w.itemIds) })),
     dislikes: dislikes.rows.map((d) => ({ ...d, itemIds: now(d.itemIds) })),
+    ideas: ideas.rows.map((i) => ({ ...i, itemIds: now(i.itemIds) })),
   };
 }
 
@@ -738,7 +743,7 @@ async function erase(db: Db, photoIds: string[], itemIds: string[]): Promise<str
   photos.push(...alone);
   ids.push(...alone.map((p) => p.id));
   await db.query('delete from wears w where not exists (select 1 from wear_items i where i.wear_id = w.id)');
-  await db.query('delete from dislikes d where not exists (select 1 from dislike_items i where i.dislike_id = d.id)');
+  await db.query("delete from dislikes d where unowned = '[]' and not exists (select 1 from dislike_items i where i.dislike_id = d.id)");
   // Files go last. If this fails, the database change is undone and deleting can be tried again.
   const keys = photos.flatMap((p) => [p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key]).filter(Boolean).map((Key: string) => ({ Key }));
   for (let i = 0; i < keys.length; i += 1000) {
@@ -777,7 +782,7 @@ app.get('/export', async (c) => {
     const { thumb: _t, mask: _m, ...kept } = photo;
     return { ...w, photo: kept };
   });
-  return c.json({ app: 'Worn', version: 9, savedAt: new Date().toISOString(), items: rows, ...planned, wears, style: await myStyle(), looks } satisfies Backup);
+  return c.json({ app: 'Worn', version: 10, savedAt: new Date().toISOString(), items: rows, ...planned, wears, style: await myStyle(), looks } satisfies Backup);
 });
 
 // Reads one item from a backup, or gives null if anything about it is not as expected.
@@ -866,7 +871,7 @@ function readChat(v: unknown): ChatMessage[] | null {
     }
     if (m?.role !== 'assistant' || said.length > 20_000 || !Array.isArray(m.cards) || m.cards.length > 50) return null;
     const cards = (m.cards as Record<string, unknown>[]).map((k) => ({
-      kind: k?.kind === 'outfit' ? 'outfit' as const : 'items' as const, name: text(k?.name).slice(0, 80), note: text(k?.note).slice(0, 1000), itemIds: idList(k?.itemIds, 1000) ?? [],
+      kind: k?.kind === 'outfit' ? 'outfit' as const : 'items' as const, name: text(k?.name).slice(0, 80), note: text(k?.note).slice(0, 1000), itemIds: idList(k?.itemIds, 1000) ?? [], unowned: readUnowned(k?.unowned) ?? [],
     }));
     const t = m.trip as Record<string, unknown> | null | undefined;
     const day = (d: unknown) => (typeof d === 'string' && isDay(d) ? d : null);
@@ -1032,7 +1037,7 @@ app.post('/chat', async (c) => {
     || !sheets.every(isJpeg) || !lookIds || !Array.isArray(lookSheets) || lookSheets.length !== Math.ceil(lookIds.length / LOOKS_PER_SHEET) || !lookSheets.every(isJpeg)) return fail(c, 400, 'That message could not be sent');
   if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
   if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Chat is paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
-  const [{ rows }, guesses, { outfits, trips, wears, dislikes }, weather, style, looks] = await Promise.all([
+  const [{ rows }, guesses, { outfits, trips, wears, dislikes, ideas }, weather, style, looks] = await Promise.all([
     pool.query(`select id, ${FIELDS.join(', ')} from items where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [itemIds]),
     suggestions(), plans(), weatherAt(place), myStyle(), myLooks(),
   ]);
@@ -1048,7 +1053,7 @@ app.post('/chat', async (c) => {
     try {
       const paid = (u: Usage) => pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
         ['chat', u.model, u.input, u.output, u.dollars]);
-      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, types: new Map(rows.map((i) => [i.id, i.type ?? guesses.get(i.id)?.suggestion?.type ?? null])), outfits, trips, wears, dislikes, style, lookSheets,
+      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, types: new Map(rows.map((i) => [i.id, i.type ?? guesses.get(i.id)?.suggestion?.type ?? null])), outfits, trips, wears, dislikes, ideas, style, lookSheets,
         looks: lookIds.map((id) => looks.find((l) => l.id === id) ?? null) });
       const spent = await spentThisMonth();
       return answer ? { ...answer, spent } : { error: refused ? 'Claude would not answer that. Try asking another way.' : 'Claude did not finish its answer. Try again.', spent };
@@ -1103,6 +1108,19 @@ function readProducts(v: unknown): Product[] | null | undefined {
   if (!v.every((p) => address(p?.url) && address(p?.photo))) return undefined;
   return v.map((p) => ({ name: text(p.name).slice(0, 300), store: text(p.store).slice(0, 200), price: text(p.price).slice(0, 60) || null, url: p.url, photo: p.photo }));
 }
+// Pieces they do not own. Every word is checked, because the app draws and searches with them.
+function readUnowned(v: unknown): Unowned[] | null {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.length > MOST_UNOWNED) return null;
+  const read = v.map((u): Unowned | null => {
+    const [name, search, products] = [text(u?.name), text(u?.search), readProducts(u?.products)];
+    if (!isUuid(u?.id) || !name || name.length > TEXT_LIMIT || !search || search.length > MOST_SEARCH || products === undefined) return null;
+    if (typeof u.type !== 'string' || !allowed('type', u.type) || typeof u.color !== 'string' || !allowed('color', u.color) || u.color.includes(',')) return null;
+    if (u.sleeves != null && !choicesFor('sleeves', u.type).includes(u.sleeves)) return null;
+    return { id: u.id, name, type: u.type, color: u.color, sleeves: u.sleeves ?? null, search, products };
+  });
+  return read.every((u) => u !== null) && new Set(read.map((u) => u.id)).size === read.length ? read : null;
+}
 function readWish(v: unknown): Omit<Wish, 'createdAt'> | null {
   const w = (v ?? {}) as Wish;
   const [name, note, search, itemIds, products] = [text(w.name), text(w.note), text(w.search), idList(w.itemIds, 100), readProducts(w.products)];
@@ -1145,7 +1163,7 @@ app.post('/trips/save', async (c) => {
   return c.json({ id: trip.id });
 });
 // Deleting an outfit or trip never deletes clothes.
-for (const table of ['outfits', 'trips', 'wears', 'wishes', 'dislikes']) {
+for (const table of ['outfits', 'trips', 'wears', 'wishes', 'dislikes', 'ideas']) {
   app.post(`/${table}/delete`, async (c) => {
     const { id } = await readBody(c);
     if (!isUuid(id)) return fail(c, 400, 'Nothing to delete');
@@ -1199,14 +1217,14 @@ app.post('/wishes/save', async (c) => {
 // "Not for me" on an outfit Claude suggested. Sending it again changes only why.
 function readDislike(v: unknown): Omit<Dislike, 'createdAt'> | null {
   const d = (v ?? {}) as Dislike;
-  const [name, reason, itemIds, missing] = [text(d.name), text(d.reason), idList(d.itemIds, 100), d.missing ?? 0];
-  if (!isUuid(d.id) || name.length > TEXT_LIMIT || reason.length > MOST_REASON || !itemIds?.length || !Number.isInteger(missing) || missing < 0 || missing > 100) return null;
-  return { id: d.id, name: name || null, reason: reason || null, itemIds, missing };
+  const [name, reason, itemIds, missing, unowned] = [text(d.name), text(d.reason), idList(d.itemIds, 100), d.missing ?? 0, readUnowned(d.unowned)];
+  if (!isUuid(d.id) || name.length > TEXT_LIMIT || reason.length > MOST_REASON || !itemIds || !unowned || !(itemIds.length + unowned.length) || !Number.isInteger(missing) || missing < 0 || missing > 100) return null;
+  return { id: d.id, name: name || null, reason: reason || null, itemIds, missing, unowned };
 }
 async function saveDislike(db: Db, d: Omit<Dislike, 'createdAt'>): Promise<boolean> {
   if ((await db.query('update dislikes set reason = $2 where id = $1 returning id', [d.id, d.reason])).rows.length) return true;
-  if (!(await db.query('select 1 from items where id = any($1::uuid[])', [d.itemIds])).rows.length) return false;
-  const { rows } = await db.query('insert into dislikes (id, name, reason, pieces) values ($1, $2, $3, $4) on conflict do nothing returning id', [d.id, d.name, d.reason, d.itemIds.length + d.missing]);
+  if (!d.unowned.length && !(await db.query('select 1 from items where id = any($1::uuid[])', [d.itemIds])).rows.length) return false;
+  const { rows } = await db.query('insert into dislikes (id, name, reason, pieces, unowned) values ($1, $2, $3, $4, $5) on conflict do nothing returning id', [d.id, d.name, d.reason, d.itemIds.length + d.missing, JSON.stringify(d.unowned)]);
   if (rows.length) await link(db, 'dislike_items', 'dislike_id', 'item_id', 'items', d.id, d.itemIds);
   return true;
 }
@@ -1214,6 +1232,48 @@ app.post('/dislikes/save', async (c) => {
   const dislike = readDislike(await readBody(c));
   if (!dislike) return fail(c, 400, 'That could not be saved');
   return await transaction((db) => saveDislike(db, dislike)) ? c.json({ id: dislike.id }) : fail(c, 404, 'Those clothes are no longer here');
+});
+
+// An outfit with pieces they do not own yet.
+function readIdea(v: unknown): Omit<Idea, 'createdAt'> | null {
+  const i = (v ?? {}) as Idea;
+  const [name, note, itemIds, unowned] = [text(i.name), text(i.note), idList(i.itemIds, 100), readUnowned(i.unowned)];
+  if (!isUuid(i.id) || !name || name.length > TEXT_LIMIT || note.length > 1000 || !itemIds || !unowned?.length) return null;
+  return { id: i.id, name, note, itemIds, unowned };
+}
+async function saveIdea(db: Db, i: Omit<Idea, 'createdAt'>) {
+  await db.query(
+    `insert into ideas (id, name, note, unowned) values ($1, $2, $3, $4)
+     on conflict (id) do update set name = excluded.name, note = excluded.note, unowned = excluded.unowned`, [i.id, i.name, i.note, JSON.stringify(i.unowned)]);
+  await db.query('delete from idea_items where idea_id = $1', [i.id]);
+  await link(db, 'idea_items', 'idea_id', 'item_id', 'items', i.id, i.itemIds);
+}
+app.post('/ideas/save', async (c) => {
+  const idea = readIdea(await readBody(c));
+  if (!idea) return fail(c, 400, 'That could not be saved');
+  await transaction((db) => saveIdea(db, idea));
+  return c.json({ id: idea.id });
+});
+// They own one of the pieces now. When it was the last one, the idea becomes a normal outfit. Both happen together or not at all.
+app.post('/ideas/fill', async (c) => {
+  const { id, unownedId, itemId } = await readBody(c);
+  if (![id, unownedId, itemId].every(isUuid)) return fail(c, 400, 'Nothing to change');
+  const left = await transaction(async (db) => {
+    const { rows: [idea] } = await db.query('select name, unowned from ideas where id = $1 for update', [id]);
+    const unowned = (idea?.unowned ?? []) as Unowned[];
+    const rest = unowned.filter((u) => u.id !== unownedId);
+    if (rest.length === unowned.length || !(await db.query('select 1 from items where id = $1 and merged_into is null', [itemId])).rows.length) return null;
+    await db.query(
+      `insert into idea_items (idea_id, item_id, position) select $1, $2, coalesce(max(position), 0) + 1 from idea_items where idea_id = $1 on conflict do nothing`, [id, itemId]);
+    if (rest.length) await db.query('update ideas set unowned = $2 where id = $1', [id, JSON.stringify(rest)]);
+    else {
+      await db.query('insert into outfits (id, name) values ($1, $2)', [id, idea.name]);
+      await db.query('insert into outfit_items (outfit_id, item_id, position) select $1, item_id, position from idea_items where idea_id = $1', [id]);
+      await db.query('delete from ideas where id = $1', [id]);
+    }
+    return rest.length;
+  });
+  return left === null ? fail(c, 404, 'That is no longer here') : c.json({ left });
 });
 
 app.post('/trips/pack', async (c) => {
@@ -1240,12 +1300,13 @@ app.post('/restore/plans', async (c) => {
   const wears = list(body.wears).map((raw) => ({ raw, plan: readWear(raw), itemIds: idList(raw?.itemIds, 100) }));
   const wishes = list(body.wishes).map((raw) => ({ raw, plan: readWish(raw) }));
   const dislikes = list(body.dislikes).map((raw) => ({ raw, plan: readDislike(raw) }));
+  const ideas = list(body.ideas).map((raw) => ({ raw, plan: readIdea(raw) }));
   const date = (d: unknown) => typeof d === 'string' && !Number.isNaN(Date.parse(d));
-  if (![...wears, ...wishes, ...dislikes].every((x) => x.plan && date(x.raw.createdAt)) || !wears.every((w) => w.itemIds)) return fail(c, 400, 'Something you wore, wished for, or disliked is damaged in the backup');
+  if (![...wears, ...wishes, ...dislikes, ...ideas].every((x) => x.plan && date(x.raw.createdAt)) || !wears.every((w) => w.itemIds)) return fail(c, 400, 'Something you wore, wished for, disliked, or saved as an idea is damaged in the backup');
   if (![...outfits, ...trips].every((x) => x.plan && date(x.raw.createdAt)) || !trips.every((t) => t.packed)) return fail(c, 400, 'An outfit or trip in the backup is damaged');
   const restored = await transaction(async (db) => {
     const count = { outfits: 0, trips: 0 };
-    const isHere = async (table: 'outfits' | 'trips' | 'wears' | 'wishes' | 'dislikes', id: string) => (await db.query(`select 1 from ${table} where id = $1`, [id])).rows.length > 0;
+    const isHere = async (table: 'outfits' | 'trips' | 'wears' | 'wishes' | 'dislikes' | 'ideas', id: string) => (await db.query(`select 1 from ${table} where id = $1`, [id])).rows.length > 0;
     for (const { raw, plan } of outfits) {
       if (await isHere('outfits', plan!.id)) continue;
       await saveOutfit(db, plan!);
@@ -1274,6 +1335,12 @@ app.post('/restore/plans', async (c) => {
     for (const { raw, plan } of dislikes) {
       if (await isHere('dislikes', plan!.id) || !(await saveDislike(db, plan!))) continue;
       await db.query('update dislikes set created_at = $2 where id = $1', [plan!.id, raw.createdAt]);
+    }
+    for (const { raw, plan } of ideas) {
+      // One that has become an outfit since the backup stays an outfit.
+      if (await isHere('ideas', plan!.id) || await isHere('outfits', plan!.id)) continue;
+      await saveIdea(db, plan!);
+      await db.query('update ideas set created_at = $2 where id = $1', [plan!.id, raw.createdAt]);
     }
     return count;
   });

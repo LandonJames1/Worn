@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { arrange, hasJacket, isLayer, openable } from '../../shared/figure';
 import { loadThumb } from './api';
 import type { Item, Shown } from './api';
+import type { Unowned } from '../../shared/plans';
+import { drawn } from './drawn';
 import { likelyType } from './suggest';
 import { Thumb, mainPhoto, openPhoto, useNear } from './ui';
 
@@ -14,6 +17,9 @@ const STEPS = 48;
 async function measure(photo: Shown): Promise<Outline> {
   const { color, mask } = await loadThumb(photo);
   const url = URL.createObjectURL(mask ?? color);
+  try { return await trace(url, !!mask); } finally { URL.revokeObjectURL(url); }
+}
+async function trace(url: string, mask: boolean): Promise<Outline> {
   const canvas = document.createElement('canvas');
   try {
     const img = new Image();
@@ -42,53 +48,60 @@ async function measure(photo: Shown): Promise<Outline> {
     });
     const sides = Array.from({ length: STEPS }, (_, i) => reach[Math.min(bottom - 1, Math.floor(top + (i + .5) / STEPS * (bottom - top)))]);
     return { across, down, sides, x: left / scale, y: top / scale, width: (right - left) / scale, height: (bottom - top) / scale };
-  } finally {
-    canvas.width = canvas.height = 0;
-    URL.revokeObjectURL(url);
-  }
+  } finally { canvas.width = canvas.height = 0; }
 }
-function outline(photo: Shown) {
-  let found = known.get(photo.id);
+// Something to show in the picture: a photo, or a drawing of a piece they do not own.
+type Look = { key: string; measure: () => Promise<Outline>; show: ReactNode };
+function outline({ key, measure }: Look) {
+  let found = known.get(key);
   if (!found) {
-    found = measure(photo);
-    known.set(photo.id, found);
-    found.catch(() => known.delete(photo.id));
+    found = measure();
+    known.set(key, found);
+    found.catch(() => known.delete(key));
   }
   return found;
 }
+const ofPhoto = (photo: Shown): Look => ({ key: photo.id, measure: () => measure(photo), show: <Thumb key={photo.id} photo={photo} /> });
+export const Drawn = ({ piece }: { piece: Unowned }) => <span className="picture"><img src={drawn(piece).url} alt="" draggable={false} /></span>;
+const ofDrawing = (piece: Unowned): Look => { const { url } = drawn(piece); return { key: url, measure: () => trace(url, true), show: <Drawn key={url} piece={piece} /> }; };
+type Part = { id: string; type: string | null; main: Look; open?: Look };
 
 // Which pieces of an outfit can be shown open or closed, outermost first.
-const withOpen = (items: Item[]) => openable(items.map((i) => ({ id: i.id, type: likelyType(i), open: openPhoto(i) })));
+const partsOf = (items: Item[], unowned: Unowned[]): Part[] => [
+  ...items.map((i) => { const open = openPhoto(i); return { id: i.id, type: likelyType(i), main: ofPhoto(mainPhoto(i)), open: open && ofPhoto(open) }; }),
+  ...unowned.map((u) => ({ id: u.id, type: u.type, main: ofDrawing(u) })),
+];
 
 // The clothes of an outfit in one picture, as if worn.
 // shut lists the pieces to show closed. The rest are open if they can be.
-export function Figure({ items, jacket = true, shut }: { items: Item[]; jacket?: boolean; shut?: ReadonlySet<string> }) {
+export function Figure({ items, unowned = [], jacket = true, shut }: { items: Item[]; unowned?: Unowned[]; jacket?: boolean; shut?: ReadonlySet<string> }) {
   const [box, near] = useNear();
   const [outlines, setOutlines] = useState<Map<string, Outline>>(new Map());
-  const canBeOpen = new Set(withOpen(items).map((p) => p.id));
-  const photos = items.flatMap((i) => (canBeOpen.has(i.id) ? [mainPhoto(i), openPhoto(i)!] : [mainPhoto(i)]));
-  const key = photos.map((p) => p.id).join();
+  const parts = partsOf(items, unowned);
+  const canBeOpen = new Set(openable(parts).map((p) => p.id));
+  const looks = parts.flatMap((p) => (canBeOpen.has(p.id) ? [p.main, p.open!] : [p.main]));
+  const key = looks.map((l) => l.key).join();
   useEffect(() => {
     if (!near) return;
     let gone = false;
     // A photo that cannot be loaded keeps its place, and says so there.
-    void Promise.all(photos.map(async (p) => [p.id, await outline(p).catch(() => ({ across: 3, down: 4, x: 0, y: 0, width: 3, height: 4 }))] as const))
+    void Promise.all(looks.map(async (l) => [l.key, await outline(l).catch(() => ({ across: 3, down: 4, x: 0, y: 0, width: 3, height: 4 }))] as const))
       .then((all) => { if (!gone) setOutlines(new Map(all)); });
     return () => { gone = true; };
   }, [near, key]);
-  const ready = photos.every((p) => outlines.has(p.id));
-  const figure = ready ? arrange(items.map((i) => ({
-    id: i.id, type: likelyType(i), shape: outlines.get(mainPhoto(i).id)!, open: canBeOpen.has(i.id) ? outlines.get(openPhoto(i)!.id) : undefined,
+  const ready = looks.every((l) => outlines.has(l.key));
+  const figure = ready ? arrange(parts.map((p) => ({
+    id: p.id, type: p.type, shape: outlines.get(p.main.key)!, open: canBeOpen.has(p.id) ? outlines.get(p.open!.key) : undefined,
   })), jacket, shut) : null;
   return (
     <span className="figure" ref={box}>
       {figure?.spots.map((s) => {
-        const item = items.find((i) => i.id === s.id)!;
-        const photo = s.open ? openPhoto(item)! : mainPhoto(item);
-        const o = outlines.get(photo.id)!;
+        const part = parts.find((p) => p.id === s.id)!;
+        const look = s.open ? part.open! : part.main;
+        const o = outlines.get(look.key)!;
         const scale = s.width / o.width;
         const [x, y] = [(n: number) => `${n / figure.width * 100}%`, (n: number) => `${n / figure.height * 100}%`];
-        return <span key={s.id} data-piece={s.id} style={{ left: x(s.x - o.x * scale), top: y(s.y - o.y * scale), width: x(o.across * scale), height: y(o.down * scale) }}><Thumb key={photo.id} photo={photo} /></span>;
+        return <span key={s.id} data-piece={s.id} style={{ left: x(s.x - o.x * scale), top: y(s.y - o.y * scale), width: x(o.across * scale), height: y(o.down * scale) }}>{look.show}</span>;
       })}
     </span>
   );
@@ -96,19 +109,20 @@ export function Figure({ items, jacket = true, shut }: { items: Item[]; jacket?:
 
 // A large picture of an outfit. If it has a jacket over something, a button in the corner takes it off or puts it back on.
 // Pieces with an open photo have a button in the other corner. Each button says what a tap does.
-export function WornPicture({ items }: { items: Item[] }) {
+export function WornPicture({ items, unowned = [] }: { items: Item[]; unowned?: Unowned[] }) {
   const [on, setOn] = useState(true);
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
-  const pieces = withOpen(items).filter((p) => on || !isLayer(p.type));
+  const parts = partsOf(items, unowned);
+  const pieces = openable(parts).filter((p) => on || !isLayer(p.type));
   // Nothing under a closed piece can be seen, so it gets no button until that one is opened.
   const closed = pieces.findIndex((p) => shut.has(p.id));
   const buttons = closed < 0 ? pieces : pieces.slice(0, closed + 1);
   const flip = (id: string) => setShut((now) => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next; });
   return (
     <div className="framed">
-      <span className="stage" role="img" aria-label="Outfit"><Figure items={items} jacket={on} shut={shut} /></span>
+      <span className="stage" role="img" aria-label="Outfit"><Figure items={items} unowned={unowned} jacket={on} shut={shut} /></span>
       {buttons.length > 0 && <div className="opens">{buttons.map((p) => <button key={p.id} onClick={() => flip(p.id)}>{shut.has(p.id) ? 'Open' : 'Close'} {p.type!.toLowerCase()}</button>)}</div>}
-      {hasJacket(items.map(likelyType)) && <button className="jacket" onClick={() => setOn(!on)}>{on ? 'Jacket off' : 'Jacket on'}</button>}
+      {hasJacket(parts.map((p) => p.type)) && <button className="jacket" onClick={() => setOn(!on)}>{on ? 'Jacket off' : 'Jacket on'}</button>}
     </div>
   );
 }

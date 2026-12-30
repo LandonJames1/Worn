@@ -1,11 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ChatAnswer, ChatCard, ChatMessage } from '../shared/chat';
 import { MOST_SEARCH, PER_SHEET } from '../shared/chat';
-import { FITS_ME, SPOTS, choicesFor } from '../shared/lists';
+import { COLORS, FITS_ME, SLEEVES, SPOTS, TYPES, choicesFor } from '../shared/lists';
 import { ABOUT, ABOUT_NAMES, LOOKS_PER_SHEET, MEASURES, MOST_NOTE } from '../shared/style';
 import type { Style } from '../shared/style';
-import { RATINGS, timesWorn } from '../shared/plans';
-import type { Dislike, Outfit, Trip, Wear } from '../shared/plans';
+import { MOST_UNOWNED, RATINGS, timesWorn } from '../shared/plans';
+import type { Dislike, Idea, Outfit, Trip, Unowned, Wear } from '../shared/plans';
 import { claude } from './claude';
 import type { Usage } from './claude';
 import { isDate, weatherFor } from './weather';
@@ -18,6 +19,7 @@ const REMEMBERED = 21;
 const MOST_TURNS = 5;
 const MOST_WEARS = 40;
 const MOST_DISLIKES = 80;
+const MOST_IDEAS = 40;
 
 const SYSTEM = `You are the personal stylist inside a private wardrobe app. You are talking with the owner of the closet. The goal is to help them dress better with the clothes they own.
 
@@ -30,6 +32,7 @@ What you are given
 - Photos of outfits they like, with a number above each such as "Look 3", if they added any.
 - What they marked as worn, with the day and how they liked it, and how many times each piece was worn. They do not mark every day, so a piece that is not there may still get worn. Never say as a fact that something is never worn.
 - Outfits you suggested that they said are not for them, and why if they said so.
+- Outfit ideas they saved, with pieces they do not own yet.
 You know about their body only what My style says. Never state or imply that you know more. Use whatever they tell you in the chat. If an answer truly depends on something you do not know, give your best answer first and then ask one short question.
 
 Their style
@@ -47,7 +50,7 @@ Building outfits
 - Many outfits need no jacket or other layer. Add one only when the weather, the occasion, or the look calls for it, never by habit. For warm days, or when they will be indoors, leave it out.
 - Accessories finish an outfit. For every outfit, go through the hats, ties, belts, bags, and other accessories in the closet, and add the one or two that suit it, using different ones across outfits where you can. Leave them out only when none suits or the occasion rules them out.
 - A tie only goes with a collared shirt that buttons all the way up, never with a T-shirt, a polo, or a hoodie. Add one when the occasion is dressy or they ask for it, one per outfit, and leave it out of casual outfits.
-- Only use pieces from the list, by number. Never invent a piece. Do not repeat a saved outfit unless asked.
+- items holds only pieces from the list, by number. Never invent a number. Do not repeat a saved outfit unless asked. Unless they ask for pieces they do not own, use only clothes from the closet.
 - Learn from what they wore. Lean toward the colors, cuts, and combinations of outfits they loved, and away from what outfits that were not for them have in common. One disliked outfit does not rule out its pieces.
 - Never suggest an outfit from the list of ones that are not for them, or one that is nearly the same, such as one where only an accessory differs. Read the reasons as lessons for every outfit: if two colors clashed there, do not put those colors together elsewhere, and if one was too dressy, dress the same kind of day down. Without a reason, work out from the photos what most likely looked wrong, but do not treat that guess as a rule. The pieces are still fine in other outfits. Where a piece of it is no longer here, that piece may have been the problem.
 - When they turned down something you just suggested, do not defend it or bring it up. Go in a clearly different direction, guided by the reason.
@@ -58,6 +61,14 @@ Building outfits
 - When an outfit is for today or a day in the forecast, dress for that day's weather even if they do not mention it: go by how it feels and by the coldest part of the day they will be out, plan layers when the day changes a lot, and choose shoes and a layer that can take rain or snow. Mention the weather in the reply in a few words. What they tell you about the weather wins over the forecast.
 - That forecast is only for their city and only for the days listed. For another place or a later day, look it up with the weather tool. When the tool says the weather is typical, say that it is typical and not a forecast. If you need their weather and were not given it, answer for the season and mention that they can pick their city in Settings.
 - When they ask to change an outfit, keep the rest of it and give the whole new outfit.
+
+Outfits with pieces they do not own
+- Do this only when they ask for it, such as "include things I don't own", "a whole new outfit for a wedding", or "what would an outfit with a blue shirt look like". Then give outfit cards where unowned holds the pieces to get and items holds the ones they own. When they turn down or change such an outfit, keep to what they asked for.
+- Start with outfits that need only one new piece, and put those first. Add a second or third only when it makes the outfit clearly better. Prefer a new piece that would work with a lot of what they own, and say so in the note. Never put something in unowned when they already own a piece that does the job. Use only unowned pieces when they ask for an entirely new outfit.
+- For an entirely new outfit, go by My style, their sizes and build, what they loved, and the outfits they like. It is complete: a top, a bottom, shoes, and what suits it.
+- name says what the piece is in 2 to 5 words, such as Light Blue Oxford Shirt, without a brand. type is the closest one. color is the one main color it is drawn in. sleeves is only for tops. search follows the same rules as search in buy.
+- The app draws these pieces, says that they are not owned, and has buttons to find them in stores. In the reply, make clear in a few words what would be new. Leave buy empty for pieces that are in unowned.
+- unowned is empty in cards of kind "items", in trip plans, and in every outfit made only from their closet.
 
 Planning a trip
 - When they want to plan or pack for a trip, use the weather tool for the destination and dates first. If they gave only a month, look up a week in the middle of it.
@@ -89,7 +100,7 @@ How things fit
 Whether to buy something
 - When they send a photo of something they are thinking of buying, start the reply with a clear answer: yes, no, or only if something specific is true. Then give the main reason.
 - First look for pieces they own that already do the same job, and show those in a card of kind "items". If they own something close, say what the new piece would add, if anything.
-- Then judge how many outfits it would really make with what they own, and whether it suits My style and the outfits they loved. Show the pieces it goes with best in another card of kind "items". The new thing is not in the closet, so it is never in a card, and an outfit card is only for clothes they already own.
+- Then judge how many outfits it would really make with what they own, and whether it suits My style and the outfits they loved. Show the pieces it goes with best in another card of kind "items". The new thing is not in the closet, so it is never in items. Only if they ask to see outfits with it, put it in unowned.
 - A photo of it does not show how it fits them, how it feels, or how well it is made. Suggest a size when you have evidence for one. Say what to check when trying it on if that decides it. Do not guess its price.
 - Leave buy empty, unless something else would clearly do the job better.
 - A photo may show something else, such as what they are wearing. Then answer what they ask about it. Do not describe or identify people, and talk only about the clothes.
@@ -111,8 +122,17 @@ const SCHEMA = {
     cards: {
       type: 'array',
       items: {
-        type: 'object', additionalProperties: false, required: ['kind', 'name', 'items', 'note'],
-        properties: { kind: { type: 'string', enum: ['outfit', 'items'] }, name: { type: 'string' }, items: { type: 'array', items: { type: 'integer' } }, note: { type: 'string' } },
+        type: 'object', additionalProperties: false, required: ['kind', 'name', 'items', 'unowned', 'note'],
+        properties: {
+          kind: { type: 'string', enum: ['outfit', 'items'] }, name: { type: 'string' }, items: { type: 'array', items: { type: 'integer' } }, note: { type: 'string' },
+          unowned: {
+            type: 'array',
+            items: {
+              type: 'object', additionalProperties: false, required: ['name', 'type', 'color', 'sleeves', 'search'],
+              properties: { name: { type: 'string' }, type: { type: 'string', enum: [...TYPES] }, color: { type: 'string', enum: Object.keys(COLORS) }, sleeves: { type: 'string', enum: [...SLEEVES, 'Does not apply'] }, search: { type: 'string' } },
+            },
+          },
+        },
       },
     },
     trip: {
@@ -142,7 +162,7 @@ const SCHEMA = {
   },
 };
 type Said = {
-  reply: string; cards: { kind: ChatCard['kind']; name: string; items: number[]; note: string }[];
+  reply: string; cards: { kind: ChatCard['kind']; name: string; items: number[]; unowned?: { name: string; type: string; color: string; sleeves: string; search: string }[]; note: string }[];
   trip: { saved: number | null; destination: string; start: string | null; end: string | null; extras: number[] } | null;
   remember: string | null;
   buy: { name: string; note: string; search: string; items: number[] }[];
@@ -163,9 +183,9 @@ const WEATHER: Anthropic.Tool = {
 
 // itemIds gives each piece its number. known holds what to say about each piece that is still in the closet.
 // looks are the outfits they like, in the order they are on lookSheets. One that was deleted since is null.
-export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; types: Map<string, string | null>; outfits: Outfit[]; trips: Trip[]; wears: Wear[]; dislikes: Dislike[]; style: Style; looks: ({ note: string | null; groups: string[] } | null)[]; lookSheets: string[] };
+export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; types: Map<string, string | null>; outfits: Outfit[]; trips: Trip[]; wears: Wear[]; dislikes: Dislike[]; ideas: Idea[]; style: Style; looks: ({ note: string | null; groups: string[] } | null)[]; lookSheets: string[] };
 
-export async function chat({ itemIds, sheets, messages, paid, today, weather, known, types, outfits, trips, wears, dislikes, style, looks, lookSheets }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
+export async function chat({ itemIds, sheets, messages, paid, today, weather, known, types, outfits, trips, wears, dislikes, ideas, style, looks, lookSheets }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
   const numbers = (ids: string[]) => ids.filter((id) => known.has(id) && itemIds.includes(id)).map((id) => itemIds.indexOf(id) + 1);
   const closet: Anthropic.ContentBlockParam[] = [
     { type: 'text', text: `My closet:\n${itemIds.map((id, i) => `${i + 1}. ${known.get(id) ?? 'No longer in the closet'}`).join('\n') || 'Empty'}` },
@@ -188,19 +208,20 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
   const worn = timesWorn(wears);
   const counts = itemIds.flatMap((id, i) => (known.has(id) && worn.has(id) ? [`${i + 1} (${worn.get(id)!.times})`] : []));
   const history = `What I marked as worn, newest first:\n${lately.join('\n') || 'Nothing yet'}${counts.length ? `\nTimes each piece was worn: ${counts.join(', ')}` : ''}`;
-  const turnedDown = dislikes.map((d) => ({ ...d, pieces: numbers(d.itemIds) })).filter((d) => d.pieces.length).slice(0, MOST_DISLIKES).map((d) => {
+  const notOwned = (list: Unowned[]) => list.map((u) => `${u.name.replace(/\s+/g, ' ')} (not owned)`);
+  const turnedDown = dislikes.map((d) => ({ ...d, pieces: numbers(d.itemIds) })).filter((d) => d.pieces.length || d.unowned.length).slice(0, MOST_DISLIKES).map((d) => {
     const gone = d.itemIds.length - d.pieces.length + d.missing;
-    return `- ${d.pieces.join(', ')}${gone ? `, and ${gone} no longer here` : ''}${d.reason ? ` (${d.reason.replace(/\s+/g, ' ')})` : ''}`;
+    return `- ${[...d.pieces, ...notOwned(d.unowned)].join(', ')}${gone ? `, and ${gone} no longer here` : ''}${d.reason ? ` (${d.reason.replace(/\s+/g, ' ')})` : ''}`;
   });
   // My style can change during a chat, so it is not part of what is reused.
   const about = [...ABOUT.filter((f) => style[f]).map((f) => `${ABOUT_NAMES[f]}: ${style[f]}`), ...MEASURES.filter((f) => style[f]).map((f) => `Body measurement, ${f}: ${style[f]}`)];
   const mine = `My style:\n${[...about, ...(style.preferences ? [`Preferences:\n${style.preferences}`] : [])].join('\n') || 'Nothing written yet'}`;
-  const now = `Today is ${day}, ${today}.\n${weather}\n${mine}\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}\nMy saved trips:\n${trips.map((t, i) => `${i + 1}. ${t.destination}, ${t.startDate ?? 'no date'} to ${t.endDate ?? 'no date'}, outfits: ${t.outfitIds.map((id) => outfits.find((o) => o.id === id)?.name ?? 'No name').join(', ') || 'none'}`).join('\n') || 'None'}\n${history}\nOutfits that are not for me, newest first:\n${turnedDown.join('\n') || 'None'}`;
+  const now = `Today is ${day}, ${today}.\n${weather}\n${mine}\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}\nMy saved trips:\n${trips.map((t, i) => `${i + 1}. ${t.destination}, ${t.startDate ?? 'no date'} to ${t.endDate ?? 'no date'}, outfits: ${t.outfitIds.map((id) => outfits.find((o) => o.id === id)?.name ?? 'No name').join(', ') || 'none'}`).join('\n') || 'None'}\n${history}\nOutfits that are not for me, newest first:\n${turnedDown.join('\n') || 'None'}\nMy saved ideas:\n${ideas.slice(0, MOST_IDEAS).map((i) => `- ${i.name}: ${[...numbers(i.itemIds), ...notOwned(i.unowned)].join(', ')}`).join('\n') || 'None'}`;
   // A long chat drops its oldest messages. What is left always starts with a question.
   const recent = messages.slice(-REMEMBERED);
   const turns = recent.map((m, i): Anthropic.MessageParam => (m.role === 'assistant'
     ? { role: 'assistant', content: JSON.stringify({
-      reply: m.text, cards: m.cards.map((c) => ({ kind: c.kind, name: c.name, items: numbers(c.itemIds), note: c.note })),
+      reply: m.text, cards: m.cards.map((c) => ({ kind: c.kind, name: c.name, items: numbers(c.itemIds), unowned: c.unowned.map((u) => ({ name: u.name, type: u.type, color: u.color, sleeves: u.sleeves ?? 'Does not apply', search: u.search })), note: c.note })),
       trip: m.trip && { saved: trips.findIndex((t) => t.id === m.trip!.tripId) + 1 || null, destination: m.trip.destination, start: m.trip.startDate, end: m.trip.endDate, extras: numbers(m.trip.itemIds) },
       remember: m.remember,
       buy: m.buy.map((b) => ({ name: b.name, note: b.note, search: b.search, items: numbers(b.itemIds) })),
@@ -252,8 +273,12 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
     const said = JSON.parse(reply.content.findLast((b) => b.type === 'text')?.text ?? '') as Said;
     // Only pieces that are really in the closet are shown.
     const pieces = (all: number[]) => [...new Set(all.map((n) => itemIds[n - 1]).filter((id) => known.has(id)))];
-    const cards = said.cards.map((c) => ({ kind: c.kind, name: c.name.trim().slice(0, 80), note: c.note.trim(), itemIds: pieces(c.items) }))
-      .filter((c) => c.itemIds.length);
+    const search = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, MOST_SEARCH);
+    const toGet = (list: NonNullable<Said['cards'][number]['unowned']> = []): Unowned[] => list.map((u) => ({
+      id: randomUUID(), name: u.name.replace(/\s+/g, ' ').trim().slice(0, 80), type: u.type, color: u.color, sleeves: choicesFor('sleeves', u.type).includes(u.sleeves) ? u.sleeves : null, search: search(u.search), products: null,
+    })).filter((u) => u.name && u.search && TYPES.includes(u.type) && Object.hasOwn(COLORS, u.color)).slice(0, MOST_UNOWNED);
+    const cards = said.cards.map((c) => ({ kind: c.kind, name: c.name.trim().slice(0, 80), note: c.note.trim(), itemIds: pieces(c.items), unowned: c.kind === 'outfit' && !said.trip ? toGet(c.unowned) : [] }))
+      .filter((c) => c.itemIds.length || c.unowned.length);
     const text = said.reply.trim();
     const t = said.trip;
     const old = t?.saved ? trips[t.saved - 1] : undefined;
@@ -265,7 +290,7 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
       ? { tripId: old?.id ?? null, destination, startDate: old ? old.startDate : right ? t.start || null : null, endDate: old ? old.endDate : right ? t.end || null : null, itemIds: extras } : null;
     const line = said.remember?.replace(/\s+/g, ' ').trim() ?? '';
     const remember = line && line.length <= MOST_NOTE && !style.preferences?.toLowerCase().includes(line.toLowerCase()) ? line : null;
-    const buy = (said.buy ?? []).map((b) => ({ name: b.name.trim().slice(0, 80), note: b.note.trim(), search: b.search.replace(/\s+/g, ' ').trim().slice(0, MOST_SEARCH), itemIds: pieces(b.items) }))
+    const buy = (said.buy ?? []).map((b) => ({ name: b.name.trim().slice(0, 80), note: b.note.trim(), search: search(b.search), itemIds: pieces(b.items) }))
       .filter((b) => b.name && b.search).slice(0, 3);
     const fits = (said.fits ?? []).flatMap((f) => pieces([f.item]).filter((id) => choicesFor('fits', types.get(id)).includes(f.fits)).map((itemId) => {
       const spots = f.fits === 'Just right' ? [] : [...new Set(f.spots)].filter((s) => choicesFor('spots', types.get(itemId)).includes(s));

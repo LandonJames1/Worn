@@ -6,7 +6,7 @@ import pg from 'pg';
 import { databaseUrl, target } from './lib.mjs';
 
 const t = target();
-const TABLES = ['items', 'photos', 'groupings', 'suggestions', 'ai_usage', 'outfits', 'outfit_items', 'trips', 'trip_outfits', 'trip_items', 'trip_packed', 'style', 'looks', 'wears', 'wear_items', 'wishes', 'wish_items', 'wear_photos', 'dislikes', 'dislike_items'];
+const TABLES = ['items', 'photos', 'groupings', 'suggestions', 'ai_usage', 'outfits', 'outfit_items', 'trips', 'trip_outfits', 'trip_items', 'trip_packed', 'style', 'looks', 'wears', 'wear_items', 'wishes', 'wish_items', 'wear_photos', 'dislikes', 'dislike_items', 'ideas', 'idea_items'];
 const db = new pg.Client({ connectionString: databaseUrl(t) });
 await db.connect();
 await db.query('begin transaction isolation level repeatable read read only');

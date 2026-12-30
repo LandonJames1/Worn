@@ -58,6 +58,14 @@ async function fakeChat(body: { model: string; messages: { role: string; content
       { kind: 'outfit', name: 'Easy Weekend', items: [2, 1, 1, 999, 0], note: 'The colors sit well together.' },
       { kind: 'items', name: 'Nearly The Same', items: [1], note: 'These do the same job.' },
       { kind: 'items', name: 'Not Real', items: [999], note: 'Made up.' },
+      ...(asked === 'ideas' ? [
+        { kind: 'outfit', name: 'New Shirt', items: [2, 999], note: 'It brightens the jeans.', unowned: [{ name: ' Light Blue  Oxford Shirt ', type: 'Shirt', color: 'Blue', sleeves: 'Long sleeve', search: " men's light blue  oxford shirt " }] },
+        { kind: 'outfit', name: 'All New', items: [], note: 'For a wedding.', unowned: [
+          { name: 'Navy Blazer', type: 'Blazer', color: 'Navy', sleeves: 'Long sleeve', search: "men's navy blazer" }, { name: 'White Dress Shirt', type: 'Shirt', color: 'White', sleeves: 'Long sleeve', search: "men's white dress shirt" },
+          { name: 'Gray Trousers', type: 'Pants', color: 'Gray', sleeves: 'Does not apply', search: "men's gray trousers" }, { name: 'Brown Loafers', type: 'Shoes', color: 'Brown', sleeves: 'Does not apply', search: "men's brown loafers" },
+          { name: 'Wrong', type: 'Spaceship', color: 'Blue', sleeves: 'Does not apply', search: 'x' }, { name: 'Wrong', type: 'Hat', color: 'Teal', sleeves: 'Does not apply', search: 'x' }] },
+        { kind: 'items', name: 'Only Items', items: [1], note: 'x', unowned: [{ name: 'Hat', type: 'Hat', color: 'Tan', sleeves: 'Does not apply', search: 'hat' }] },
+      ] : []),
     ].filter((c) => !looked || c.kind === 'outfit'),
     trip: looked ? { saved: saved ? Number(saved) : null, destination: city, start, end, extras: [3, 1, 999] } : null,
     buy: asked === 'buy' ? [{ name: 'Navy Blazer', note: 'It dresses up your jeans.', search: " men's navy  blazer ", items: [1, 999] }, { name: 'Nothing', note: '', search: ' ', items: [] }] : [],

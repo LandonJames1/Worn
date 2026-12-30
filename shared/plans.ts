@@ -14,8 +14,13 @@ export type Wish = { id: string; name: string; note: string; search: string; cre
 // An outfit Claude suggested that is not for them. missing is how many of its pieces were deleted since.
 export const REASONS: string[] = ['Colors clash', 'Pieces don’t go together', 'Too dressy', 'Too casual', 'Just don’t like it'];
 export const MOST_REASON = 300;
-export type Dislike = { id: string; name: string | null; reason: string | null; createdAt: string; itemIds: string[]; missing: number };
-export type Plans = { outfits: Outfit[]; trips: Trip[]; wears: Wear[]; wishes: Wish[]; dislikes: Dislike[] };
+export type Dislike = { id: string; name: string | null; reason: string | null; createdAt: string; itemIds: string[]; missing: number; unowned: Unowned[] };
+// A piece of an outfit that they do not own yet. search is what to look for in stores, and products are what was found.
+export type Unowned = { id: string; name: string; type: string; color: string; sleeves: string | null; search: string; products: Product[] | null };
+export const MOST_UNOWNED = 8;
+// An outfit with at least one piece they do not own. Once every piece is owned, it becomes an outfit with the same id.
+export type Idea = { id: string; name: string; note: string; createdAt: string; itemIds: string[]; unowned: Unowned[] };
+export type Plans = { outfits: Outfit[]; trips: Trip[]; wears: Wear[]; wishes: Wish[]; dislikes: Dislike[]; ideas: Idea[] };
 
 // How often each item was worn, and the last day.
 export function timesWorn(wears: Wear[]) {

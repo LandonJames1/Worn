@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/dislikes/save', {}], ['/dislikes/delete', { id }], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/looks/group', { ids: [id], name: 'x' }], ['/looks/group/rename', { from: 'x', to: 'y' }], ['/wears/save', { id }], ['/wears/delete', { id }], ['/wishes/save', { id }], ['/wishes/delete', { id }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/ideas/save', {}], ['/ideas/fill', {}], ['/ideas/delete', { id }], ['/dislikes/save', {}], ['/dislikes/delete', { id }], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/looks/group', { ids: [id], name: 'x' }], ['/looks/group/rename', { from: 'x', to: 'y' }], ['/wears/save', { id }], ['/wears/delete', { id }], ['/wishes/save', { id }], ['/wishes/delete', { id }], ['/unknown'],
   ];
   await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -440,8 +440,8 @@ test('chat sees the closet, only answers with real clothes, and changes nothing'
   expect(first.text).toBe('You said: hello');
   // Numbers that are not in the closet are dropped, and so is a card with nothing left in it.
   expect(first.cards).toEqual([
-    { kind: 'outfit', name: 'Easy Weekend', note: 'The colors sit well together.', itemIds: [b, a] },
-    { kind: 'items', name: 'Nearly The Same', note: 'These do the same job.', itemIds: [a] },
+    { kind: 'outfit', name: 'Easy Weekend', note: 'The colors sit well together.', itemIds: [b, a], unowned: [] },
+    { kind: 'items', name: 'Nearly The Same', note: 'These do the same job.', itemIds: [a], unowned: [] },
   ]);
   // 100 new, 1,000 saved for reuse, and 10,000 reused tokens in, 200 out.
   expect(first.spent - before).toBeCloseTo(0.0002 + 0.0025 + 0.001 + 0.002, 6);
@@ -721,7 +721,7 @@ test('an outfit that is not for them is remembered with why, and reaches the cha
   expect(await seen()).toMatchObject([{ id, name: 'Easy Weekend', reason: 'Colors clash', itemIds: [c, a, b], missing: 0 }]);
   expect(await save({ id: other, itemIds: [b, a], reason: ' Brown with\nblack ' })).toBe(200);
   const sheet = Buffer.from(jpeg).toString('base64');
-  const told = async (itemIds: string[]) => (JSON.parse((await (await call('/chat', { itemIds, sheets: [sheet], today: '2026-12-28', messages: [{ role: 'user', text: 'fake:echo' }] })).json() as { text: string }).text) as { now: string }).now.split('newest first:\n').at(-1);
+  const told = async (itemIds: string[]) => (JSON.parse((await (await call('/chat', { itemIds, sheets: [sheet], today: '2026-12-28', messages: [{ role: 'user', text: 'fake:echo' }] })).json() as { text: string }).text) as { now: string }).now.split('newest first:\n').at(-1)!.split('\nMy saved ideas')[0];
   expect(await told([a, b, c])).toBe('- 2, 1 (Brown with black)\n- 3, 1, 2 (Colors clash)');
   // What is left of an outfit is never mistaken for the whole one, also when a piece is only archived.
   await call('/items/archive', { itemIds: [b], archived: true });
@@ -732,6 +732,70 @@ test('an outfit that is not for them is remembered with why, and reaches the cha
   expect(await seen()).toHaveLength(1);
   await call('/delete', { itemIds: [a, b] });
   expect(await seen()).toEqual([]);
+}, 60_000);
+
+test('an outfit with pieces they do not own is suggested, saved, and becomes an outfit', async () => {
+  const [a, b, c] = await Promise.all([upload(), upload(), upload()].map(async (p) => (await itemOf(await p)).id));
+  await call('/items/details', { itemIds: [b], set: { type: 'Jeans' } });
+  const sheet = Buffer.from(jpeg).toString('base64');
+  type Piece = { id: string; name: string; type: string; color: string; sleeves: string | null; search: string; products: null };
+  type Card = { kind: string; name: string; note: string; itemIds: string[]; unowned: Piece[] };
+  const ask = async (...messages: object[]) => (await (await call('/chat', { itemIds: [a, b], sheets: [sheet], today: '2026-12-28', messages })).json()) as { text: string; cards: Card[] };
+  const { cards } = await ask({ role: 'user', text: 'fake:ideas' });
+  const [shirt, fresh, only] = ['New Shirt', 'All New', 'Only Items'].map((n) => cards.find((x) => x.name === n)!);
+  // Types and colors that do not exist are dropped, and only outfits can have pieces to get.
+  expect(shirt).toMatchObject({ itemIds: [b], unowned: [{ name: 'Light Blue Oxford Shirt', type: 'Shirt', color: 'Blue', sleeves: 'Long sleeve', search: "men's light blue oxford shirt", products: null }] });
+  expect(fresh.itemIds).toEqual([]);
+  expect(fresh.unowned.map((u) => [u.type, u.sleeves])).toEqual([['Blazer', null], ['Shirt', 'Long sleeve'], ['Pants', null], ['Shoes', null]]);
+  expect(only.unowned).toEqual([]);
+
+  const id: string = crypto.randomUUID();
+  type Seen = { ideas: { id: string; itemIds: string[]; unowned: Piece[] }[]; outfits: { id: string; name: string; itemIds: string[] }[]; dislikes: { id: string; itemIds: string[]; unowned: Piece[] }[] };
+  const seen = async () => { const s = await (await call('/items')).json() as Seen; return { idea: s.ideas.find((i) => i.id === id), outfit: s.outfits.find((o) => o.id === id), dislike: s.dislikes.find((d) => d.id === id) }; };
+  const save = async (over: object = {}) => (await call('/ideas/save', { id, name: 'New Shirt', note: 'x', itemIds: [b], unowned: shirt.unowned, ...over })).status;
+  const one = shirt.unowned[0];
+  for (const bad of [{ unowned: [] }, { unowned: null }, { name: '' }, { itemIds: null }, { unowned: [one, one] }, { unowned: Array.from({ length: 9 }, () => ({ ...one, id: crypto.randomUUID() })) },
+    ...[{ type: 'Spaceship' }, { color: 'Teal' }, { color: 'Blue, Red' }, { sleeves: 'Three' }, { name: ' ' }, { search: '' }, { id: 'x' }, { products: [{ url: 'http://a.example', photo: 'x' }] }].map((u) => ({ unowned: [{ ...one, ...u }] }))]) {
+    expect(await save(bad), JSON.stringify(bad)).toBe(400);
+  }
+  const hat = { ...one, id: crypto.randomUUID(), name: 'Tan Hat', type: 'Hat', color: 'Tan', sleeves: null, search: 'tan hat' };
+  expect(await save({ unowned: [one, hat] })).toBe(200);
+  expect(await seen()).toMatchObject({ idea: { itemIds: [b], unowned: [one, hat] }, outfit: undefined });
+
+  // Claude is told about it, and about one that was turned down.
+  const first = { role: 'user', text: 'fake:ideas' };
+  await call('/dislikes/save', { id, name: 'All New', reason: 'Too dressy', itemIds: [], unowned: fresh.unowned.slice(0, 2) });
+  expect((await seen()).dislike).toMatchObject({ itemIds: [], unowned: fresh.unowned.slice(0, 2) });
+  const echo = JSON.parse((await ask(first, { role: 'assistant', text: 'x', cards }, { role: 'user', text: 'fake:echo' })).text) as { now: string; before: string };
+  expect(echo.now).toContain('- Navy Blazer (not owned), White Dress Shirt (not owned) (Too dressy)');
+  expect(echo.now).toContain('My saved ideas:\n- New Shirt: 2, Light Blue Oxford Shirt (not owned), Tan Hat (not owned)');
+  expect(JSON.parse(echo.before).cards.find((x: Card) => x.name === 'New Shirt').unowned).toEqual([{ name: 'Light Blue Oxford Shirt', type: 'Shirt', color: 'Blue', sleeves: 'Long sleeve', search: "men's light blue oxford shirt" }]);
+  // Deleting other clothes does not remove one made only of pieces they do not own.
+  await call('/delete', { itemIds: [c] });
+  expect((await seen()).dislike).toBeTruthy();
+  await call('/dislikes/delete', { id });
+
+  // Each piece they get takes the place of a drawn one. The last one makes it an outfit.
+  const fill = async (unownedId: string, itemId: string) => { const r = await call('/ideas/fill', { id, unownedId, itemId }); return [r.status, (await r.json() as { left?: number }).left]; };
+  expect(await fill('x', a)).toEqual([400, undefined]);
+  expect(await fill(crypto.randomUUID(), a)).toEqual([404, undefined]);
+  expect(await fill(hat.id, crypto.randomUUID())).toEqual([404, undefined]);
+  expect(await fill(hat.id, a)).toEqual([200, 1]);
+  expect(await seen()).toMatchObject({ idea: { itemIds: [b, a], unowned: [one] }, outfit: undefined });
+  const old = (await seen()).idea;
+  const d = (await itemOf(await upload())).id;
+  expect(await fill(one.id, d)).toEqual([200, 0]);
+  expect(await seen()).toMatchObject({ idea: undefined, outfit: { name: 'New Shirt', itemIds: [b, a, d] } });
+  expect(await fill(one.id, d)).toEqual([404, undefined]);
+  // An older backup does not bring the idea back beside the outfit.
+  expect((await call('/restore/plans', { ideas: [{ ...old, createdAt: '2026-12-28T00:00:00Z' }] })).status).toBe(200);
+  expect((await seen()).idea).toBeUndefined();
+  await call('/outfits/delete', { id });
+  expect((await call('/restore/plans', { ideas: [{ ...old, createdAt: '2026-12-28T00:00:00Z' }] })).status).toBe(200);
+  expect((await seen()).idea).toMatchObject({ itemIds: [b, a], unowned: [one] });
+  await call('/ideas/delete', { id });
+  expect((await seen()).idea).toBeUndefined();
+  await call('/delete', { itemIds: [a, b, d] });
 }, 60_000);
 
 test('how a piece fits is saved, follows its type, and reaches the chat', async () => {

@@ -7,7 +7,7 @@ import { WornPicture } from './figure';
 import { asWorn, find } from './outfits';
 import { message } from './ui';
 
-export const saveDislike = ({ id, name, reason, itemIds, missing }: Omit<Dislike, 'createdAt'>) => api('/dislikes/save', { id, name, reason, itemIds, missing });
+export const saveDislike = ({ id, name, reason, itemIds, missing, unowned }: Omit<Dislike, 'createdAt'>) => api('/dislikes/save', { id, name, reason, itemIds, missing, unowned });
 
 // Why an outfit is not for them: one tap, or their own words. Saying nothing is fine too.
 export function Why({ dislike, disabled, save, undo }: { dislike: Dislike; disabled: boolean; save: (reason: string | null) => Promise<void>; undo: () => Promise<void> }) {
@@ -51,7 +51,7 @@ export function DislikesPage({ closet, reload, say, offline }: Shared) {
           <section key={d.id} className="look" aria-label={d.name ?? 'Outfit'}>
             <h2>{d.name ?? 'Outfit'}</h2>
             {d.reason && <p>{d.reason}</p>}
-            <div className="suggested"><WornPicture items={asWorn(find(closet, d.itemIds))} /></div>
+            <div className="suggested"><WornPicture items={asWorn(find(closet, d.itemIds))} unowned={d.unowned} /></div>
             <button className="button" disabled={busy || offline} onClick={() => void remove(d)}>Remove</button>
           </section>
         ))}

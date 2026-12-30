@@ -107,7 +107,7 @@ export async function savedCloset(): Promise<Closet | null> {
   try {
     const hit = await (await caches.open(PHOTO_CACHE)).match(CLOSET_KEY);
     // A closet saved by an older version of the app does not have all of these.
-    return hit ? { outfits: [], trips: [], wears: [], wishes: [], dislikes: [], style: NO_STYLE, looks: [], ...(await hit.json()) } : null;
+    return hit ? { outfits: [], trips: [], wears: [], wishes: [], dislikes: [], ideas: [], style: NO_STYLE, looks: [], ...(await hit.json()) } : null;
   } catch { return null; }
 }
 
