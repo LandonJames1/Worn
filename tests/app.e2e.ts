@@ -33,9 +33,10 @@ test.beforeAll(async ({ request }) => {
 });
 test.beforeEach(async ({ request }) => {
   const headers = { authorization: `Bearer ${token}` };
-  const { items, outfits, trips, wears, wishes, looks } = await (await request.get(`${api}/items`, { headers })).json();
+  const { items, outfits, trips, wears, wishes, dislikes, looks } = await (await request.get(`${api}/items`, { headers })).json();
   for (const { id } of wears) await request.post(`${api}/wears/delete`, { headers, data: { id } });
   for (const { id } of wishes) await request.post(`${api}/wishes/delete`, { headers, data: { id } });
+  for (const { id } of dislikes) await request.post(`${api}/dislikes/delete`, { headers, data: { id } });
   await request.post(`${api}/style`, { headers, data: { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, chest: null, waist: null, hips: null, inseam: null, preferences: null } });
   if (looks.length) await request.post(`${api}/delete`, { headers, data: { photoIds: looks.map((l: { id: string }) => l.id) } });
   for (const { id } of outfits) await request.post(`${api}/outfits/delete`, { headers, data: { id } });
@@ -1498,6 +1499,74 @@ test('ask for today, around one piece, and about a photo, and keep a wish', asyn
   await expect(page.getByText('Your wish list is empty.')).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(buy.locator('a.tile')).toHaveCount(3);
+});
+
+test('say that an outfit from the chat is not for me, and why', async ({ page, request }) => {
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 3, 'cutout'));
+  await uploaded(page, 3);
+  await details(request, [{ type: 'T-shirt', color: 'White' }, { type: 'Jeans', color: 'Blue' }, { type: 'Hat' }]);
+  const headers = { authorization: `Bearer ${token}` };
+  const state = async () => (await request.get(`${api}/items`, { headers })).json();
+  const kept = async () => (await state()).dislikes.map((d: { reason: string | null; itemIds: string[] }) => [d.reason, d.itemIds.length]);
+  await page.goto('#/chat');
+  await page.reload();
+  const say = async (text: string) => { await page.getByLabel('Message', { exact: true }).fill(text); await page.getByRole('button', { name: 'Send' }).click(); };
+  await say('hello');
+  const look = page.getByRole('region', { name: 'Easy Weekend' });
+  await expect(look.getByRole('button', { name: 'Save outfit' })).toBeVisible();
+  await look.getByRole('button', { name: 'Not for me' }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: 'test-results/not-before.png' });
+  // One tap is enough. Why is optional, and can be changed, taken back, or typed.
+  await look.getByRole('button', { name: 'Not for me' }).click();
+  const why = look.getByRole('group', { name: 'Why not' });
+  await expect(why).toBeVisible();
+  await expect(look.getByRole('button', { name: 'Save outfit' })).toHaveCount(0);
+  expect(await kept()).toEqual([[null, 2]]);
+  const clash = why.getByRole('button', { name: 'Colors clash' });
+  await clash.click();
+  await expect(clash).toHaveAttribute('aria-pressed', 'true');
+  expect(await kept()).toEqual([['Colors clash', 2]]);
+  await why.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/not-after.png' });
+  await clash.click();
+  await expect(clash).toHaveAttribute('aria-pressed', 'false');
+  expect(await kept()).toEqual([[null, 2]]);
+  await why.getByLabel('Another reason').fill('Brown with black');
+  await why.getByRole('button', { name: 'Save' }).click();
+  await expect(why.getByRole('button', { name: 'Save' })).toHaveCount(0);
+  expect(await kept()).toEqual([['Brown with black', 2]]);
+
+  // Settings lists it, and it can be removed and brought back.
+  await openSettings(page);
+  await page.getByRole('link', { name: 'Disliked outfits 1' }).click();
+  await expect(page.getByRole('heading', { name: 'Disliked outfits' })).toBeVisible();
+  await expect(look.getByText('Brown with black')).toBeVisible();
+  await expect(look.locator('.figure img')).toHaveCount(2);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: 'test-results/dislikes.png' });
+  await look.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByText('No disliked outfits.')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(look.getByText('Brown with black')).toBeVisible();
+
+  // Undo in the chat brings the buttons back.
+  await tab(page, 'Chat').click();
+  await why.getByRole('button', { name: 'Undo' }).click();
+  await expect(look.getByRole('button', { name: 'Save outfit' })).toBeVisible();
+  expect(await kept()).toEqual([]);
+
+  // A day of a trip that is turned down is not saved with the trip.
+  await say('fake:trip Rome Italy 2027-05-03 2027-05-09');
+  const end = page.getByRole('region', { name: 'Trip to Rome' });
+  await expect(end).toBeVisible();
+  await look.last().getByRole('button', { name: 'Not for me' }).click();
+  await expect(why).toBeVisible();
+  await end.getByRole('button', { name: 'Save trip' }).click();
+  await expect(page.getByText('Trip saved')).toBeVisible();
+  const { trips, outfits } = await state();
+  expect([trips[0].outfitIds, outfits]).toEqual([[], []]);
 });
 
 test('plan a trip in the chat, save it, and add to it', async ({ browser, request }) => {

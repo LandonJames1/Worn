@@ -76,7 +76,7 @@ export async function openBackup(file: Blob) {
   let closet: Backup;
   try { closet = JSON.parse(text); } catch { throw new Error('This file is not a Worn backup'); }
   if (closet?.app !== 'Worn' || !Array.isArray(closet.items)) throw new Error('This file is not a Worn backup');
-  if (![1, 2, 3, 4, 5, 6, 7, 8].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(closet.version)) throw new Error('This backup was made by a newer version of the app');
   return { closet, read };
 }
 
@@ -109,9 +109,9 @@ export const restoreBackup = ({ closet, read }: Awaited<ReturnType<typeof openBa
       }
       step();
     });
-    // Outfits, trips, what was worn, and wishes point at items, so they wait until every item is back.
-    if (!result.failed.length && !stopped() && (closet.outfits?.length || closet.trips?.length || closet.wears?.length || closet.wishes?.length)) {
-      Object.assign(result, await twice(() => api<{ outfits: number; trips: number }>('/restore/plans', { outfits: closet.outfits, trips: closet.trips, wears: closet.wears, wishes: closet.wishes })));
+    // Outfits, trips, what was worn, wishes, and disliked outfits point at items, so they wait until every item is back.
+    if (!result.failed.length && !stopped() && (closet.outfits?.length || closet.trips?.length || closet.wears?.length || closet.wishes?.length || closet.dislikes?.length)) {
+      Object.assign(result, await twice(() => api<{ outfits: number; trips: number }>('/restore/plans', { outfits: closet.outfits, trips: closet.trips, wears: closet.wears, wishes: closet.wishes, dislikes: closet.dislikes })));
     }
     // My style only fills blanks, and photos that are already here are left alone.
     if (!stopped()) {

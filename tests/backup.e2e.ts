@@ -6,7 +6,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 const BUILT_FOR = process.env.VITE_API_URL!;
 const DEV = process.env.WORN_DEV_URL!;
 const EMPTY = process.env.WORN_RESTORE_URL!;
-type Saved = { items: { id: string; name: string | null; photos: { id: string }[] }[]; outfits: { id: string }[]; trips: { id: string }[]; wears: { id: string; photo: { id: string } | null }[]; wishes: { id: string }[]; style: object; looks: { id: string; note: string | null }[] };
+type Saved = { items: { id: string; name: string | null; photos: { id: string }[] }[]; outfits: { id: string }[]; trips: { id: string }[]; wears: { id: string; photo: { id: string } | null }[]; wishes: { id: string }[]; dislikes: { id: string }[]; style: object; looks: { id: string; note: string | null }[] };
 const NO_STYLE = { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, chest: null, waist: null, hips: null, inseam: null, preferences: null };
 
 async function helper(request: APIRequestContext, base: string) {
@@ -23,19 +23,20 @@ async function helper(request: APIRequestContext, base: string) {
     expect(res.ok(), path).toBe(true);
     return res.json();
   };
-  const saved = async (): Promise<Saved> => { const { items, outfits, trips, wears, wishes, style, looks } = await get('/export'); return { items, outfits, trips, wears, wishes, style, looks }; };
+  const saved = async (): Promise<Saved> => { const { items, outfits, trips, wears, wishes, dislikes, style, looks } = await get('/export'); return { items, outfits, trips, wears, wishes, dislikes, style, looks }; };
   return {
     get, post, saved,
     empty: async () => {
-      const { items, outfits, trips, wears, wishes, looks } = await saved();
+      const { items, outfits, trips, wears, wishes, dislikes, looks } = await saved();
       await post('/style', NO_STYLE);
       if (looks.length) await post('/delete', { photoIds: looks.map((l) => l.id) });
       for (const { id } of outfits) await post('/outfits/delete', { id });
       for (const { id } of trips) await post('/trips/delete', { id });
       for (const { id } of wears) await post('/wears/delete', { id });
       for (const { id } of wishes) await post('/wishes/delete', { id });
+      for (const { id } of dislikes) await post('/dislikes/delete', { id });
       if (items.length) await post('/delete', { itemIds: items.map((i) => i.id) });
-      expect(await saved()).toEqual({ items: [], outfits: [], trips: [], wears: [], wishes: [], style: NO_STYLE, looks: [] });
+      expect(await saved()).toEqual({ items: [], outfits: [], trips: [], wears: [], wishes: [], dislikes: [], style: NO_STYLE, looks: [] });
     },
     // A fingerprint of every stored file, so a single changed byte shows up.
     files: async () => Object.fromEntries(await Promise.all((await saved().then((s) => [...s.items.flatMap((i) => i.photos), ...s.looks, ...s.wears.flatMap((w) => w.photo ?? [])])).map(async ({ id }) => {
@@ -100,6 +101,7 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   await dev.post('/wears/save', { id: crypto.randomUUID(), outfitId: outfit, wornOn: '2026-12-24', rating: null });
   await dev.post('/outfits/delete', { id: gone });
   await dev.post('/wishes/save', { id: crypto.randomUUID(), name: 'Navy Blazer', note: 'For dinners', search: 'navy blazer', itemIds: [ids[4]], products: [{ name: 'B', store: 's.example', price: null, url: 'https://s.example/b', photo: 'https://s.example/b.jpg' }] });
+  await dev.post('/dislikes/save', { id: crypto.randomUUID(), name: 'Clash', reason: 'Brown & “black” 🙈', itemIds: [ids[5], ids[0]], missing: 1 });
   // My style, with a photo that is also in the closet.
   await dev.post('/style', { height: '5′10″', chest: '40.5 in', preferences: 'Relaxed fits\nNo “skinny” jeans' });
   await page.goto('#/style');
@@ -143,6 +145,7 @@ test('a backup restores everything into an empty area, exactly', async ({ browse
   expect(before.wears).toMatchObject([{ outfitId: outfit, itemIds: [ids[4], ids[0]] }, { outfitId: null, name: 'Old one', rating: 'fine' }]);
   expect(before.wears[0].photo).toBeTruthy();
   expect(before.wishes).toHaveLength(1);
+  expect(before.dislikes).toMatchObject([{ reason: 'Brown & “black” 🙈', itemIds: [ids[5], ids[0]], missing: 1 }]);
   expect(before.trips).toMatchObject([{ destination: 'Québec', packedIds: [ids[0]] }]);
 
   // Make sure the empty area cannot see the first one's photo files, or matching them would prove nothing.

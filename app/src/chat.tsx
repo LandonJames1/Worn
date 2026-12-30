@@ -15,6 +15,7 @@ import { covered, TOUCH } from './keyboard';
 import { TODAY, asWorn, find, woreToday } from './outfits';
 import { suggestedFor } from './suggest';
 import { dates } from './trips';
+import { Why, saveDislike } from './dislikes';
 import { saveWish } from './wishes';
 import { Icon, Thumb, Tile, mainPhoto, message, title } from './ui';
 
@@ -183,12 +184,15 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
 }
 export type Chat = ReturnType<typeof useChat>;
 
-function CardView({ card, closet, offline, save, wore }: { card: Card; closet: Closet; offline: boolean; save?: () => Promise<void>; wore?: () => Promise<void> }) {
+function CardView({ card, id, closet, offline, dislike, undo, save, wore }: { card: Card; id: string; closet: Closet; offline: boolean; dislike: (reason: string | null) => Promise<void>; undo: () => Promise<void>; save?: () => Promise<void>; wore?: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const found = find(closet, card.itemIds);
   const items = card.kind === 'outfit' ? asWorn(found) : found;
   if (!items.length) return null;
   const kept = card.savedId && closet.outfits.some((o) => o.id === card.savedId);
+  const not = closet.dislikes.find((d) => d.id === id);
+  const act = async (work?: () => Promise<void>) => { setBusy(true); await work?.(); setBusy(false); };
+  const no = <button className="button" disabled={busy || offline} onClick={() => void act(() => dislike(null))}>Not for me</button>;
   return (
     <section className="look" aria-label={card.name}>
       <h2>{card.name}</h2>
@@ -205,10 +209,11 @@ function CardView({ card, closet, offline, save, wore }: { card: Card; closet: C
           {items.map((i) => <Tile key={i.id} item={i} onClick={() => { location.hash = `#/item/${i.id}`; }} />)}
         </div>
       )}
-      {save && card.kind === 'outfit' && (kept
-        ? <a className="button" href={`#/outfit/${card.savedId}`}>Open saved outfit</a>
-        : <div className="pair"><button className="button" disabled={busy || offline} onClick={async () => { setBusy(true); await wore?.(); setBusy(false); }}>Wore this</button>
-          <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? 'Saving…' : 'Save outfit'}</button></div>)}
+      {card.kind === 'outfit' && (not ? <Why dislike={not} disabled={offline} save={dislike} undo={undo} />
+        : kept ? <a className="button" href={`#/outfit/${card.savedId}`}>Open saved outfit</a>
+        : !save ? no
+        : <div className="pair">{no}<button className="button" disabled={busy || offline} onClick={() => void act(wore)}>Wore this</button>
+          <button className="main" disabled={busy || offline} onClick={() => void act(save)}>Save outfit</button></div>)}
     </section>
   );
 }
@@ -364,7 +369,7 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
     const old = closet.trips.find((t) => t.id === trip.tripId);
     const id = old?.id ?? trip.newId;
     try {
-      const looks = m.cards.map((card, n) => ({ card, id: m.ids[n], itemIds: find(closet, card.itemIds).map((i) => i.id) })).filter((l) => l.card.kind === 'outfit' && l.itemIds.length);
+      const looks = m.cards.map((card, n) => ({ card, id: m.ids[n], itemIds: find(closet, card.itemIds).map((i) => i.id) })).filter((l) => l.card.kind === 'outfit' && l.itemIds.length && !closet.dislikes.some((d) => d.id === l.id));
       for (const l of looks) await api('/outfits/save', { id: l.id, name: l.card.name, itemIds: l.itemIds });
       const { destination, startDate, endDate } = old ?? trip;
       await api('/trips/save', {
@@ -374,6 +379,19 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
       await reload();
       chat.savedTrip(at, id);
       say({ text: old ? 'Added to trip' : 'Trip saved' });
+    } catch (e) { say({ text: message(e) }); }
+  };
+  // Its id is also chosen once per answer. Tapping a reason later changes only the reason.
+  const dislike = async (card: Card, id: string, reason: string | null) => {
+    try {
+      await saveDislike({ id, name: card.name, reason, itemIds: find(closet, card.itemIds).map((i) => i.id), missing: 0 });
+      await reload();
+    } catch (e) { say({ text: message(e) }); }
+  };
+  const undislike = async (id: string) => {
+    try {
+      await api('/dislikes/delete', { id });
+      await reload();
     } catch (e) { say({ text: message(e) }); }
   };
   const saveFit = async ({ itemId, fits, spots }: ChatFit) => {
@@ -440,7 +458,7 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
             <div key={at}>
               {m.text && <p className="said">{m.text}</p>}
               {m.trip && <h2 className="trip">{m.trip.destination}{(m.trip.startDate || m.trip.endDate) && <span>{dates(m.trip)}</span>}</h2>}
-              {m.cards.map((card, n) => <CardView key={n} card={card} closet={closet} offline={offline} save={m.trip ? undefined : () => save(at, n, card, m.ids[n])} wore={() => wore(at, n, card, m.ids[n])} />)}
+              {m.cards.map((card, n) => <CardView key={n} card={card} id={m.ids[n]} closet={closet} offline={offline} dislike={(reason) => dislike(card, m.ids[n], reason)} undo={() => undislike(m.ids[n])} save={m.trip ? undefined : () => save(at, n, card, m.ids[n])} wore={() => wore(at, n, card, m.ids[n])} />)}
               {m.trip && <TripEnd trip={m.trip} closet={closet} offline={offline} save={() => saveTrip(at, m)} />}
               {m.buy.map((b, n) => <BuyView key={`buy ${n}`} buy={b} closet={closet} offline={offline} look={() => look(at, n, b.search, b.newId)}
                 end={closet.wishes.some((w) => w.id === b.newId) ? <a className="button" href="#/wishes">Open wish list</a>

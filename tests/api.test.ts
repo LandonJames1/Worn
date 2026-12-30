@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/looks/group', { ids: [id], name: 'x' }], ['/looks/group/rename', { from: 'x', to: 'y' }], ['/wears/save', { id }], ['/wears/delete', { id }], ['/wishes/save', { id }], ['/wishes/delete', { id }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/dislikes/save', {}], ['/dislikes/delete', { id }], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/looks/group', { ids: [id], name: 'x' }], ['/looks/group/rename', { from: 'x', to: 'y' }], ['/wears/save', { id }], ['/wears/delete', { id }], ['/wishes/save', { id }], ['/wishes/delete', { id }], ['/unknown'],
   ];
   await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -705,6 +705,33 @@ test('what was worn is remembered, reaches the chat, and outlives the outfit', a
   expect(await seen()).toMatchObject({ wears: [{ id: wear, rating: 'no' }], worn: [{ times: 1 }, { times: 1 }] });
   await call('/delete', { itemIds: [a, b] });
   expect((await seen()).wears).toEqual([]);
+}, 60_000);
+
+test('an outfit that is not for them is remembered with why, and reaches the chat', async () => {
+  const [a, b, c] = await Promise.all([upload(), upload(), upload()].map(async (p) => (await itemOf(await p)).id));
+  const [id, other]: string[] = [crypto.randomUUID(), crypto.randomUUID()];
+  type Seen = { dislikes: { id: string; name: string; reason: string | null; itemIds: string[]; missing: number }[] };
+  const seen = async () => (await (await call('/items')).json() as Seen).dislikes.filter((d) => [id, other].includes(d.id));
+  const save = async (over: object = {}) => (await call('/dislikes/save', { id, name: 'Easy Weekend', reason: null, itemIds: [c, a, b], ...over })).status;
+  for (const bad of [{ id: 'x' }, { itemIds: [] }, { itemIds: ['x'] }, { itemIds: null }, { reason: 'x'.repeat(301) }, { missing: -1 }, { missing: 1.5 }]) expect(await save(bad), JSON.stringify(bad)).toBe(400);
+  expect(await save({ itemIds: [crypto.randomUUID()] })).toBe(404);
+  expect(await save()).toBe(200);
+  // Saying why later changes only that.
+  expect(await save({ reason: 'Colors clash', itemIds: [a], name: 'Other' })).toBe(200);
+  expect(await seen()).toMatchObject([{ id, name: 'Easy Weekend', reason: 'Colors clash', itemIds: [c, a, b], missing: 0 }]);
+  expect(await save({ id: other, itemIds: [b, a], reason: ' Brown with\nblack ' })).toBe(200);
+  const sheet = Buffer.from(jpeg).toString('base64');
+  const told = async (itemIds: string[]) => (JSON.parse((await (await call('/chat', { itemIds, sheets: [sheet], today: '2026-12-28', messages: [{ role: 'user', text: 'fake:echo' }] })).json() as { text: string }).text) as { now: string }).now.split('newest first:\n').at(-1);
+  expect(await told([a, b, c])).toBe('- 2, 1 (Brown with black)\n- 3, 1, 2 (Colors clash)');
+  // What is left of an outfit is never mistaken for the whole one, also when a piece is only archived.
+  await call('/items/archive', { itemIds: [b], archived: true });
+  expect(await told([a, b, c])).toBe('- 1, and 1 no longer here (Brown with black)\n- 3, 1, and 1 no longer here (Colors clash)');
+  await call('/delete', { itemIds: [c] });
+  expect(await seen()).toMatchObject([{ missing: 0 }, { itemIds: [a, b], missing: 1 }]);
+  await call('/dislikes/delete', { id: other });
+  expect(await seen()).toHaveLength(1);
+  await call('/delete', { itemIds: [a, b] });
+  expect(await seen()).toEqual([]);
 }, 60_000);
 
 test('how a piece fits is saved, follows its type, and reaches the chat', async () => {

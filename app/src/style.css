@@ -358,3 +358,13 @@ select { display: block; width: 100%; min-height: 48px; margin-top: 6px; padding
 .cover { position: absolute; inset: 0 0 auto; background: var(--ink); border-bottom: 3px solid #c8102e; }
 .grip { position: absolute; left: 50%; bottom: -24px; width: 72px; height: 44px; translate: -50% 0; }
 .grip::after { content: ''; position: absolute; inset: 14px 8px; background: #c8102e; border-radius: 8px; }
+
+/* Why an outfit is not for them */
+.look .pair .button, .look .pair .main { padding: 0 4px; margin-top: 0; }
+.why { padding: 12px 14px 14px; background: var(--fill); }
+.why .not { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.why .choice { background: var(--bg); }
+.why .choice[aria-pressed='true'] { background: var(--ink); color: var(--bg); }
+.why form { display: flex; gap: 8px; }
+.why input { flex: 1; min-width: 0; background: var(--bg); }
+.look .why form .main { width: 76px; }

@@ -26,6 +26,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Ties, approved 2026-12-29: built, waiting for the owner to test. Tested with drawings only.
 - Wore this, Today's outfit, Should I buy this, Build around this, and the wish list, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up answers, so Claude's real advice and its cost are not checked yet.
 - How it fits me, measurements, and a photo of the owner in the outfit, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up answers and a drawn stand-in for a person, so Claude's real advice, its cost, and pasting a cutout on the iPhone are not checked yet.
+- Not for me, on outfits Claude suggests, approved 2026-12-30: built, waiting for the owner to test. Tested with made-up answers, so how well Claude follows it is not checked yet.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -57,6 +58,7 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - A shirt, sweater, hoodie, jacket, blazer, or coat can have one open photo, marked under Photos with "This is the open photo". Outfit pictures then show it open when there is something under it, with a button in the top left corner, such as "Close shirt" or "Open shirt", that says what a tap does. It starts open. Which way it was left is not saved.
 - Tie is a type, under Accessories. A tie's only photo is of it tied, with a knot and nothing around the neck, made in Gemini. The owner swaps it in with Replace this photo. In an outfit with a Shirt, it hangs from the collar to the waist, over the shirt and under everything else. A shirt with a tie stays closed. Claude suggests a tie only with a collared shirt, for something dressy or when asked.
 - Wore this: one button on an outfit marks it as worn today, with an optional rating: Loved it, Fine, or Not for me. The day and rating can be changed later under Worn on the outfit's page. An item's page shows how often it was worn, and Filter has "Not worn yet". A record keeps the pieces worn that day, even if the outfit is changed or deleted later. Claude sees it, learns from the ratings, and avoids repeating an outfit within 7 days.
+- Not for me is a button on every outfit Claude suggests in the chat, also in trip plans. One tap saves it, and why is optional: a reason from a list, or their own words. Claude is told not to suggest it or one nearly the same again, and to learn from the reason, but it can still use the pieces. It waits until asked for a replacement. Disliked outfits are listed in Settings, where they can be removed, and are in backups. Saving a trip leaves out its disliked outfits.
 - Today's outfit is a button on the Outfits page and in an empty chat. It asks Claude in the chat for 2 or 3 outfits. An outfit Claude suggests has a Wore this button, which also saves it.
 - Should I buy this: a photo can be added to a chat message, from the camera or the camera roll. Sent without words, it asks "Should I buy this?". The photo is not saved.
 - Build around this, on an item's page, asks Claude in the chat for outfits with that exact piece.
@@ -184,6 +186,7 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - Looks: photos of outfits they like, with a note and the names of their groups. A group exists as long as a photo is in it. The photo is in Photos, without an item
 - Wears: a day an outfit was worn, its name then, and the rating. Wear items: the pieces worn that day
 - Wear photos: which photo of the owner belongs to which day. The photo is in Photos, without an item
+- Dislikes: outfits from the chat that were turned down, with why and how many pieces they had. Dislike items: those pieces
 - Wishes: things to buy, with search words, the pieces each goes with, and what was found in stores
 - Packing list: worked out from the trip's outfits and items. Only the checked items are stored
 
@@ -234,6 +237,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Each sheet of 6 outfits they like adds about half a cent to the first message of a chat, so 60 photos add about 4 to 5 cents.
 - Outfits they like are drawn 6 to a sheet, labeled "Look 1" and so on, and reused like the closet sheets. What is written in My style is sent fresh each time, so editing it does not make the closet cost full price again.
 - The same photo can be in the closet and in My style, because it gets a different id in each.
+- A disliked outfit that lost a piece is still told to Claude, with how many pieces are gone, so what is left is not taken for the problem. Claude gets the newest 80. Backups include them from version 9.
 - Photos of the owner: `app/src/fitphoto.tsx` draws only what is below the line onto a new picture, and only that is uploaded. A photo counts as having no background when at least 5% of it is see-through. Safari only allows pasting if it is asked for directly in the tap. Deleting the day, the outfit, or the photo deletes the files. They are in backups, from version 8.
 - Changing an item's type clears places that the new type cannot have, and Just right clears all of them. "Same item" takes how it fits and where from the same item, never a mix.
 - Restoring My style from a backup only fills blanks and adds missing photos.

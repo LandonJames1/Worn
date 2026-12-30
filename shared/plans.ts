@@ -11,7 +11,11 @@ export type Rating = keyof typeof RATINGS;
 export type Wear = { id: string; outfitId: string | null; name: string | null; wornOn: string; rating: Rating | null; createdAt: string; itemIds: string[] };
 // Something to buy that the owner wants to remember. products are what was found in stores, or null if nobody looked yet.
 export type Wish = { id: string; name: string; note: string; search: string; createdAt: string; itemIds: string[]; products: Product[] | null };
-export type Plans = { outfits: Outfit[]; trips: Trip[]; wears: Wear[]; wishes: Wish[] };
+// An outfit Claude suggested that is not for them. missing is how many of its pieces were deleted since.
+export const REASONS: string[] = ['Colors clash', 'Pieces don’t go together', 'Too dressy', 'Too casual', 'Just don’t like it'];
+export const MOST_REASON = 300;
+export type Dislike = { id: string; name: string | null; reason: string | null; createdAt: string; itemIds: string[]; missing: number };
+export type Plans = { outfits: Outfit[]; trips: Trip[]; wears: Wear[]; wishes: Wish[]; dislikes: Dislike[] };
 
 // How often each item was worn, and the last day.
 export function timesWorn(wears: Wear[]) {
