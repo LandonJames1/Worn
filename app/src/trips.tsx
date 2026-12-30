@@ -8,10 +8,9 @@ import type { Closet } from './api';
 import type { Shared } from './closet';
 import { flip, groupOf } from './filter';
 import { Chooser, OutfitCard, PlansHead, find } from './outfits';
-import { Icon, QuickRow, Sheet, Thumb, mainPhoto, message, plural, title } from './ui';
+import { Icon, QuickRow, Sheet, Thumb, mainPhoto, message, plural, title, today } from './ui';
 
 const day = (d: string) => new Date(`${d}T12:00`);
-const today = () => new Date().toLocaleDateString('en-CA');
 export function dates({ startDate: a, endDate: b }: Pick<Trip, 'startDate' | 'endDate'>) {
   const f = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   if (a && b) return a === b ? f.format(day(a)) : f.formatRange(day(a), day(b));

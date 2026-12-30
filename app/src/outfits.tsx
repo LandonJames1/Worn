@@ -1,15 +1,16 @@
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { TEXT_LIMIT, groupOfType } from '../../shared/lists';
-import type { Outfit } from '../../shared/plans';
+import { RATINGS } from '../../shared/plans';
+import type { Outfit, Rating, Wear } from '../../shared/plans';
 import { api } from './api';
 import type { Closet, Item } from './api';
-import { Browser, inCloset } from './closet';
+import { Browser, askClaude, inCloset } from './closet';
 import type { Shared } from './closet';
 import { EVERYTHING, flip } from './filter';
 import { likelyType } from './suggest';
 import { Figure, WornPicture } from './figure';
-import { QuickRow, Thumb, Tile, mainPhoto, message, plural, title } from './ui';
+import { Icon, QuickRow, Sheet, Thumb, Tile, mainPhoto, message, plural, sayDay, title, today } from './ui';
 
 export const find = (closet: Closet, ids: string[]) => ids.map((id) => closet.items.find((i) => i.id === id)).filter((i): i is Item => !!i);
 // Top to bottom, the way clothes are worn.
@@ -80,11 +81,12 @@ export const PlansHead = ({ closet, on }: { closet: Closet; on: 'outfits' | 'tri
   </>
 );
 
-export function OutfitsPage({ closet, offline }: Shared) {
+export function OutfitsPage({ closet, offline, chat, say }: Shared) {
   return (
     <>
       <PlansHead closet={closet} on="outfits" />
-      {!offline && <div className="finder"><a className="main wide" href="#/outfit/new">New outfit</a></div>}
+      {!offline && <div className="finder"><a className="main wide" href="#/outfit/new">New outfit</a>
+        {closet.ai?.ready && <button className="filter wide" onClick={() => askClaude({ chat, say }, TODAY)}>Today’s outfit</button>}</div>}
       {closet.outfits.length
         ? <div className="grid cols2">{closet.outfits.map((o) => <OutfitCard key={o.id} outfit={o} closet={closet} onClick={() => { location.hash = `#/outfit/${o.id}`; }} />)}</div>
         : <div className="empty"><p>No outfits yet.</p></div>}
@@ -113,14 +115,66 @@ export function OutfitEditor({ outfit, ...props }: Shared & { outfit?: Outfit })
   );
 }
 
+export const TODAY = 'What should I wear today? Pick 2 or 3 outfits.';
+const saveWear = ({ id, outfitId, wornOn, rating }: Pick<Wear, 'id' | 'outfitId' | 'wornOn' | 'rating'>) => api('/wears/save', { id, outfitId, wornOn, rating });
+// One tap. How they liked it is optional and comes after.
+export const woreToday = (outfitId: string) => saveWear({ id: crypto.randomUUID(), outfitId, wornOn: today(), rating: null });
+
+const Ratings = ({ value, disabled, pick }: { value: Rating | null; disabled?: boolean; pick: (r: Rating | null) => void }) => (
+  <div className="choices rate" role="group" aria-label="How it was">
+    {(Object.keys(RATINGS) as Rating[]).map((r) => <button key={r} className="choice" aria-pressed={value === r} disabled={disabled} onClick={() => pick(value === r ? null : r)}>{RATINGS[r]}</button>)}
+  </div>
+);
+
+function WearSheet({ wear, close, reload, say }: { wear: Wear; close: () => void } & Pick<Shared, 'reload' | 'say'>) {
+  const [wornOn, setWornOn] = useState(wear.wornOn);
+  const [rating, setRating] = useState(wear.rating);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const act = async (work: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await work();
+      await reload();
+      close();
+      say({ text: done });
+    } catch (e) { setError(message(e)); setBusy(false); }
+  };
+  return (
+    <Sheet heading="Worn" close={close} foot={
+      <div className="pair"><button className="danger" disabled={busy} onClick={() => { if (confirm('Remove this day from what you wore?')) void act(() => api('/wears/delete', { id: wear.id }), 'Removed'); }}>Remove</button>
+        <button className="main" disabled={busy || !wornOn || wornOn > today()} onClick={() => void act(() => saveWear({ ...wear, wornOn, rating }), 'Saved')}>{busy ? 'Saving…' : 'Save'}</button></div>
+    }>
+      {error && <p role="alert">{error}</p>}
+      <label>Day<input type="date" value={wornOn} max={today()} onChange={(e) => setWornOn(e.target.value)} /></label>
+      <Ratings value={rating} disabled={busy} pick={setRating} />
+    </Sheet>
+  );
+}
+
 export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { outfit: Outfit }) {
   const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState<string | null>(null);
+  const wears = closet.wears.filter((w) => w.outfitId === outfit.id);
+  const now = wears.find((w) => w.wornOn === today());
+  const change = wears.find((w) => w.id === changing);
+  const act = async (work: () => Promise<unknown>, done?: string) => {
+    setBusy(true);
+    try {
+      await work();
+      await reload();
+      if (done) say({ text: done });
+    } catch (e) { say({ text: message(e) }); }
+    setBusy(false);
+  };
   const items = asWorn(find(closet, outfit.itemIds));
   const trips = closet.trips.filter((t) => t.outfitIds.includes(outfit.id)).length;
   return (
     <>
       <h1 className="mid"><span>{outfitName(outfit)}</span></h1>
       {!offline && <QuickRow busy={busy} actions={[
+        now ? { name: 'Worn today', icon: 'check', run: () => setChanging(now.id) }
+          : { name: 'Wore this', icon: 'check', run: () => void act(() => woreToday(outfit.id), 'Marked as worn today') },
         { name: 'Edit', icon: 'edit', run: () => { location.hash = `#/outfit/${outfit.id}/edit`; } },
         { name: 'Delete', icon: 'trash', danger: true, run: async () => {
           if (!confirm(`Delete this outfit?${trips ? ` It will also be removed from ${plural(trips, 'trip')}.` : ''} Your clothes stay in the closet.`)) return;
@@ -132,6 +186,7 @@ export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { 
           } catch (e) { say({ text: message(e) }); setBusy(false); }
         } },
       ]} />}
+      {now && !offline && <div className="pad"><Ratings value={now.rating} disabled={busy} pick={(rating) => void act(() => saveWear({ ...now, rating }))} /></div>}
       {items.length > 0 && (
         <div className="worn">
           <WornPicture items={items} />
@@ -141,6 +196,13 @@ export function OutfitPage({ outfit, closet, offline, reload, say }: Shared & { 
         {items.map((i) => <Tile key={i.id} item={i} onClick={() => { location.hash = `#/item/${i.id}`; }} />)}
       </div>
       {!items.length && <div className="empty"><p>The items in this outfit were deleted.</p></div>}
+      {wears.length > 0 && (
+        <section aria-label="Worn"><h2 className="section"><span>Worn</span><small>{wears.length}</small></h2>
+          <div className="sets pad">
+            {wears.map((w) => <button key={w.id} className="set" disabled={offline || busy} onClick={() => setChanging(w.id)}><span className="name">{sayDay(w.wornOn)}</span>{w.rating && <span className="value">{RATINGS[w.rating]}</span>}<Icon name="right" /></button>)}
+          </div></section>
+      )}
+      {change && !offline && <WearSheet key={change.id} wear={change} close={() => setChanging(null)} reload={reload} say={say} />}
     </>
   );
 }

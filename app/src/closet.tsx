@@ -29,6 +29,12 @@ export function usedIn({ outfits, trips }: Closet, ids: string[]) {
   return parts.length ? ` This also removes ${ids.length === 1 ? 'it' : 'them'} from ${parts.join(' and ')}.` : '';
 }
 
+// Asks Claude something from another page, and goes to the chat to show the answer.
+export function askClaude({ chat, say }: Pick<Shared, 'chat' | 'say'>, text: string, itemId?: string) {
+  if (chat.start(text, itemId)) location.hash = '#/chat';
+  else say({ text: 'Claude is still answering' });
+}
+
 export const archive = (itemIds: string[], archived: boolean) => api('/items/archive', { itemIds, archived });
 
 // Picking items, and the actions for what is picked. Only items on screen count, so nothing hidden is ever changed.
@@ -108,9 +114,9 @@ function usePicking({ closet, reload, say }: Shared, visible: Item[], place: 'cl
   };
 }
 
-type Pick = ReturnType<typeof usePicking>;
+type Picking = ReturnType<typeof usePicking>;
 // Tapping picks an item. The corner button opens it.
-function PickGrid({ items, more = [], pick, offline }: { items: Item[]; more?: Item[]; pick: Pick; offline: boolean }) {
+function PickGrid({ items, more = [], pick, offline }: { items: Item[]; more?: Item[]; pick: Picking; offline: boolean }) {
   const grid = (list: Item[]) => (
     <div className="grid cols3">
       {list.map((item) => (
@@ -190,6 +196,10 @@ function FilterSheet({ items, view, setView, close }: { items: Item[]; view: Vie
           </div></div>
         );
       })}
+      <h3>Worn</h3>
+      <div className="choices" role="group" aria-label="Worn">
+        {choice('Not worn yet', view.unworn, items.filter((i) => matches(i, { ...view, unworn: true })).length, () => setView({ ...view, unworn: !view.unworn }))}
+      </div>
       <h3>Missing details</h3>
       <div className="choices" role="group" aria-label="Missing details">
         {CAN_MISS.map((f) => choice(missingLabel(f), view.missing.includes(f), missingCount(items, view, f), () => setView({ ...view, missing: flip(view.missing, f) })))}
@@ -228,6 +238,7 @@ export function Browser({ items, waiting = [], view, setView, bar, extra, picked
       {on > 0 && (
         <div className="chips" role="group" aria-label="Filters in use">
           {FACETS.flatMap((f) => view[f].map((x) => chip(f === 'size' ? `Size ${x}` : f === 'pattern' && x === 'Other' ? 'Other pattern' : x, () => setView({ ...view, [f]: flip(view[f], x) }))))}
+          {view.unworn && chip('Not worn yet', () => setView({ ...view, unworn: false }))}
           {view.missing.map((f) => chip(missingLabel(f), () => setView({ ...view, missing: flip(view.missing, f) })))}
         </div>
       )}

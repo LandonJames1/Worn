@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { MOST_CHARS, MOST_SHEETS, PER_SHEET, SHEET } from '../../shared/chat';
+import type { ReactNode } from 'react';
+import { MOST_CHARS, MOST_PHOTOS, MOST_SHEETS, PER_SHEET, SHEET } from '../../shared/chat';
 import type { ChatAnswer, ChatBuy, ChatCard, ChatMessage, ChatTrip } from '../../shared/chat';
 import type { Product } from '../../shared/shop';
 import { LOOKS_PER_SHEET, LOOK_SHEET } from '../../shared/style';
@@ -7,12 +8,13 @@ import type { Style } from '../../shared/style';
 import { api, loadThumb, savedPlace } from './api';
 import type { Closet, Shown } from './api';
 import type { Shared } from './closet';
-import { fit } from './cutout';
+import { fit, forClaude } from './cutout';
 import { WornPicture } from './figure';
 import { covered, TOUCH } from './keyboard';
-import { asWorn, find } from './outfits';
+import { TODAY, asWorn, find, woreToday } from './outfits';
 import { suggestedFor } from './suggest';
 import { dates } from './trips';
+import { saveWish } from './wishes';
 import { Icon, Thumb, Tile, mainPhoto, message, title } from './ui';
 
 type Cell = { across: number; width: number; height: number; label: (i: number) => string };
@@ -76,9 +78,9 @@ async function drawSheet(photos: (Shown | undefined)[], { across, width, height,
 
 type Card = ChatCard & { savedId?: string };
 // ids are chosen once per answer, so saving a trip again after a failure never makes a second copy.
-type Message = { role: 'user'; text: string } | { role: 'assistant'; text: string; cards: Card[]; trip: (ChatTrip & { newId: string; savedId?: string }) | null; ids: string[]; remember: string | null; remembered?: boolean; buy: (ChatBuy & { found?: Product[] })[] };
-type State = { messages: Message[]; draft: string; busy: boolean; error: string };
-const EMPTY: State = { messages: [], draft: '', busy: false, error: '' };
+type Message = { role: 'user'; text: string; photo?: string | null; itemId?: string } | { role: 'assistant'; text: string; cards: Card[]; trip: (ChatTrip & { newId: string; savedId?: string }) | null; ids: string[]; remember: string | null; remembered?: boolean; buy: (ChatBuy & { found?: Product[]; newId: string })[] };
+type State = { messages: Message[]; draft: string; photo: string | null; busy: boolean; error: string };
+const EMPTY: State = { messages: [], draft: '', photo: null, busy: false, error: '' };
 
 // An update of the app would end the chat, so it waits.
 let open = false;
@@ -92,7 +94,7 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
   const drawn = useRef(new Map<string, string>());
   const run = useRef(0);
   const place = useRef(0);
-  useEffect(() => { open = state.messages.length > 0; }, [state.messages]);
+  useEffect(() => { open = state.messages.length > 0 || !!state.photo; }, [state.messages, state.photo]);
   const change = (next: Partial<State>) => setState((s) => ({ ...s, ...next }));
 
   const ask = async (messages: Message[]) => {
@@ -119,31 +121,42 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
         lookSheets.push(await drawOnce(`look ${from} ${on.map((l) => l.id).join()}`, on, { ...LOOK, label: (i) => `Look ${from + i + 1}` }));
       }
       const today = new Date();
+      const shown = messages.filter((m) => m.role === 'user' && m.photo).slice(-MOST_PHOTOS);
+      const sent = messages.map((m) => (m.role === 'user' && m.photo && !shown.includes(m) ? { ...m, photo: null } : m));
       const answer = await api<Partial<ChatAnswer> & { spent?: number; error?: string }>('/chat', {
-        itemIds: order.current, sheets, messages: messages satisfies ChatMessage[], place: savedPlace(), lookIds: looks.map((l) => l.id), lookSheets,
+        itemIds: order.current, sheets, messages: sent satisfies ChatMessage[], place: savedPlace(), lookIds: looks.map((l) => l.id), lookSheets,
         today: [today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-'),
       });
       if (mine !== run.current) return;
       if (answer.spent !== undefined) update((c) => (c.ai ? { ...c, ai: { ...c.ai, spent: answer.spent! } } : c));
       if (answer.error || !answer.cards) throw new Error(answer.error ?? 'Claude did not finish its answer. Try again.');
       const { text = '', cards, trip = null, remember = null, buy = [] } = answer;
-      change({ messages: [...messages, { role: 'assistant', text, cards, trip: trip && { ...trip, newId: crypto.randomUUID() }, ids: cards.map(() => crypto.randomUUID()), remember, buy }], busy: false });
+      change({ messages: [...messages, { role: 'assistant', text, cards, trip: trip && { ...trip, newId: crypto.randomUUID() }, ids: cards.map(() => crypto.randomUUID()), remember, buy: buy.map((b) => ({ ...b, newId: crypto.randomUUID() })) }], busy: false });
     } catch (e) {
       if (mine === run.current) change({ busy: false, error: message(e) });
     }
   };
+  // A question that failed is replaced by the new one, so questions and answers always alternate.
+  const before = state.messages.at(-1)?.role === 'user' ? state.messages.slice(0, -1) : state.messages;
   return {
     ...state,
     write: (draft: string) => change({ draft }),
+    attach: (photo: string | null) => change({ photo }),
+    // Asks from a button instead of the box. What is typed in the box stays.
+    start: (text: string, itemId?: string) => {
+      if (state.busy) return false;
+      // The chat opens at its end, where the new question is.
+      place.current = 1e9;
+      void ask([...before, { role: 'user', text, itemId }]);
+      return true;
+    },
     send: () => {
-      const text = state.draft.trim();
+      const text = state.draft.trim() || (state.photo ? 'Should I buy this?' : '');
       if (!text || state.busy) return;
-      // A question that failed is replaced by the new one, so questions and answers always alternate.
-      const before = state.messages.at(-1)?.role === 'user' ? state.messages.slice(0, -1) : state.messages;
       // Puts the keyboard away, so the answer has the whole screen.
       if (TOUCH) (document.activeElement as HTMLElement | null)?.blur();
-      change({ draft: '' });
-      void ask([...before, { role: 'user', text }]);
+      change({ draft: '', photo: null });
+      void ask([...before, { role: 'user', text, photo: state.photo }]);
     },
     retry: () => void ask(state.messages),
     saved: (at: number, card: number, savedId: string) => setState((s) => ({ ...s, messages: s.messages.map((m, i) => (
@@ -169,7 +182,7 @@ export function useChat(closet: Closet | null, update: Shared['update']) {
 }
 export type Chat = ReturnType<typeof useChat>;
 
-function CardView({ card, closet, offline, save }: { card: Card; closet: Closet; offline: boolean; save?: () => Promise<void> }) {
+function CardView({ card, closet, offline, save, wore }: { card: Card; closet: Closet; offline: boolean; save?: () => Promise<void>; wore?: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const found = find(closet, card.itemIds);
   const items = card.kind === 'outfit' ? asWorn(found) : found;
@@ -193,7 +206,8 @@ function CardView({ card, closet, offline, save }: { card: Card; closet: Closet;
       )}
       {save && card.kind === 'outfit' && (kept
         ? <a className="button" href={`#/outfit/${card.savedId}`}>Open saved outfit</a>
-        : <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? 'Saving…' : 'Save outfit'}</button>)}
+        : <div className="pair"><button className="button" disabled={busy || offline} onClick={async () => { setBusy(true); await wore?.(); setBusy(false); }}>Wore this</button>
+          <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? 'Saving…' : 'Save outfit'}</button></div>)}
     </section>
   );
 }
@@ -215,7 +229,8 @@ function TripEnd({ trip, closet, offline, save }: { trip: NonNullable<Extract<Me
 }
 
 // Something to buy. Photos from stores cost a cent or so, so they are only looked up when asked for.
-function BuyView({ buy, closet, offline, look }: { buy: ChatBuy & { found?: Product[] }; closet: Closet; offline: boolean; look: () => Promise<void> }) {
+// With again, it can look once more when none of the photos from last time can be shown any longer.
+export function BuyView({ buy, closet, offline, look, again, end }: { buy: ChatBuy & { found?: Product[] }; closet: Closet; offline: boolean; look: () => Promise<void>; again?: boolean; end?: ReactNode }) {
   const [busy, setBusy] = useState(false);
   // Some stores do not let their photos be shown elsewhere. The next one takes its place.
   const [broken, setBroken] = useState<string[]>([]);
@@ -236,7 +251,8 @@ function BuyView({ buy, closet, offline, look }: { buy: ChatBuy & { found?: Prod
         </div>
       )}
       {shown && !shown.length && <p role="status">No photos found</p>}
-      {!buy.found && <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await look(); setBusy(false); }}>{busy ? 'Looking…' : 'Show photos'}</button>}
+      {(!buy.found || (again && !shown?.length)) && <button className="main" disabled={busy || offline} onClick={async () => { setBusy(true); await look(); setBusy(false); }}>{busy ? 'Looking…' : 'Show photos'}</button>}
+      {end}
       {goes.length > 0 && <><h3>Goes with</h3><div className="grid cols3">{goes.map((i) => <Tile key={i.id} item={i} onClick={() => { location.hash = `#/item/${i.id}`; }} />)}</div></>}
     </section>
   );
@@ -307,8 +323,18 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
     return () => list.removeEventListener('scroll', keep);
   }, []);
 
-  const save = async (at: number, n: number, card: Card) => {
-    const id = crypto.randomUUID();
+  // The outfit's id is chosen once per answer, so trying again after a failure never makes a second copy.
+  const wore = async (at: number, n: number, card: Card, id: string) => {
+    try {
+      await api('/outfits/save', { id, name: card.name, itemIds: find(closet, card.itemIds).map((i) => i.id) });
+      await woreToday(id);
+      await reload();
+      chat.saved(at, n, id);
+      location.hash = `#/outfit/${id}`;
+      say({ text: 'Marked as worn today' });
+    } catch (e) { say({ text: message(e) }); }
+  };
+  const save = async (at: number, n: number, card: Card, id: string) => {
     try {
       await api('/outfits/save', { id, name: card.name, itemIds: find(closet, card.itemIds).map((i) => i.id) });
       await reload();
@@ -342,19 +368,36 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
       say({ text: 'Added to My style' });
     } catch (e) { say({ text: message(e) }); }
   };
-  const look = async (at: number, n: number, search: string) => {
+  const look = async (at: number, n: number, search: string, id: string) => {
     try {
       const { products, spent } = await api<{ products: Product[]; spent: number }>('/products', { search });
       update((c) => (c.ai ? { ...c, ai: { ...c.ai, spent } } : c));
       chat.found(at, n, search, products);
+      const wish = closet.wishes.find((w) => w.id === id);
+      if (wish && products.length) { await saveWish({ ...wish, products }); await reload(); }
     } catch (e) { say({ text: message(e) }); }
   };
+  const wishFor = async ({ newId, found, ...buy }: Extract<Message, { role: 'assistant' }>['buy'][number]) => {
+    setWishing(newId);
+    try {
+      await saveWish({ ...buy, id: newId, products: found?.length ? found : null });
+      await reload();
+      say({ text: 'Added to wish list' });
+    } catch (e) { say({ text: message(e) }); }
+    setWishing('');
+  };
+  const [wishing, setWishing] = useState('');
+  const picker = useRef<HTMLInputElement>(null);
+  // Nothing is sent while a photo is being opened, or it would go without the photo.
+  const [opening, setOpening] = useState(false);
+  const send = () => { if (!opening) chat.send(); };
   const ready = !!closet.ai?.ready;
   return (
     <>
       {/* A tap on the messages always puts the keyboard away. */}
       <div className="talk" ref={talk} onClick={() => { if (TOUCH) box.current?.blur(); }}>
       <h1><span>Chat</span></h1>
+      {!messages.length && ready && !offline && <div className="finder end"><button className="filter" onClick={() => chat.start(TODAY)}>Today’s outfit</button></div>}
       {messages.length > 0 && (
         <div className="finder end"><button className="filter" disabled={busy} onClick={() => {
           const undo = chat.clear();
@@ -363,14 +406,22 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
       )}
       <div className="chat" role="log" aria-label="Chat with Claude">
         {messages.map((m, at) => (m.role === 'user'
-          ? <p key={at} className="asked">{m.text}</p>
+          ? (
+            <p key={at} className="asked">
+              {m.photo && <img className="shown" src={`data:image/jpeg;base64,${m.photo}`} alt="Your photo" />}
+              {find(closet, m.itemId ? [m.itemId] : []).map((i) => <span key={i.id} className="stage"><Thumb photo={mainPhoto(i)} /></span>)}
+              {m.text}
+            </p>
+          )
           : (
             <div key={at}>
               {m.text && <p className="said">{m.text}</p>}
               {m.trip && <h2 className="trip">{m.trip.destination}{(m.trip.startDate || m.trip.endDate) && <span>{dates(m.trip)}</span>}</h2>}
-              {m.cards.map((card, n) => <CardView key={n} card={card} closet={closet} offline={offline} save={m.trip ? undefined : () => save(at, n, card)} />)}
+              {m.cards.map((card, n) => <CardView key={n} card={card} closet={closet} offline={offline} save={m.trip ? undefined : () => save(at, n, card, m.ids[n])} wore={() => wore(at, n, card, m.ids[n])} />)}
               {m.trip && <TripEnd trip={m.trip} closet={closet} offline={offline} save={() => saveTrip(at, m)} />}
-              {m.buy.map((b, n) => <BuyView key={`buy ${n}`} buy={b} closet={closet} offline={offline} look={() => look(at, n, b.search)} />)}
+              {m.buy.map((b, n) => <BuyView key={`buy ${n}`} buy={b} closet={closet} offline={offline} look={() => look(at, n, b.search, b.newId)}
+                end={closet.wishes.some((w) => w.id === b.newId) ? <a className="button" href="#/wishes">Open wish list</a>
+                  : <button className="button" disabled={wishing === b.newId || offline} onClick={() => void wishFor(b)}>Add to wish list</button>} />)}
               {m.remember && <Remember line={m.remember} done={m.remembered} offline={offline} save={() => remember(at, m.remember!)} />}
             </div>
           )))}
@@ -379,12 +430,22 @@ export function ChatPage({ closet, update, chat, reload, say, offline }: Shared)
         {!ready && !offline && <p className="said" role="status">Claude is not set up</p>}
       </div>
       </div>
-      <form className="ask" onSubmit={(e) => { e.preventDefault(); chat.send(); }}>
-        <textarea ref={box} rows={1} value={draft} maxLength={MOST_CHARS} aria-label="Message" placeholder="Message" enterKeyHint="send" disabled={offline || !ready}
+      <form className="ask" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        {chat.photo && <div className="attached"><img src={`data:image/jpeg;base64,${chat.photo}`} alt="Photo to send" /><button type="button" className="square" aria-label="Remove photo" onClick={() => chat.attach(null)}><Icon name="x" /></button></div>}
+        <input ref={picker} type="file" accept="image/*" aria-label="Photo to ask about" hidden onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setOpening(true);
+          try { chat.attach(await forClaude(file)); } catch (err) { say({ text: message(err) }); }
+          setOpening(false);
+        }} />
+        <button type="button" className="square camera" aria-label="Add a photo" disabled={offline || !ready} onClick={() => picker.current!.click()}><Icon name="photos" /></button>
+        <textarea ref={box} rows={1} value={draft} maxLength={MOST_CHARS} aria-label="Message" placeholder={chat.photo ? 'Should I buy this?' : 'Message'} enterKeyHint="send" disabled={offline || !ready}
           onChange={(e) => chat.write(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); chat.send(); } }} />
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
         {/* A tap must not close the keyboard before it counts, because the button would move away from under it. */}
-        <button className="main" aria-label="Send" onMouseDown={(e) => e.preventDefault()} disabled={busy || offline || !ready || !draft.trim()}><Icon name="send" /></button>
+        <button className="main" aria-label="Send" onMouseDown={(e) => e.preventDefault()} disabled={busy || opening || offline || !ready || (!draft.trim() && !chat.photo)}><Icon name="send" /></button>
       </form>
     </>
   );

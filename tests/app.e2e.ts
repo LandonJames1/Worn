@@ -33,7 +33,9 @@ test.beforeAll(async ({ request }) => {
 });
 test.beforeEach(async ({ request }) => {
   const headers = { authorization: `Bearer ${token}` };
-  const { items, outfits, trips, looks } = await (await request.get(`${api}/items`, { headers })).json();
+  const { items, outfits, trips, wears, wishes, looks } = await (await request.get(`${api}/items`, { headers })).json();
+  for (const { id } of wears) await request.post(`${api}/wears/delete`, { headers, data: { id } });
+  for (const { id } of wishes) await request.post(`${api}/wishes/delete`, { headers, data: { id } });
   await request.post(`${api}/style`, { headers, data: { height: null, weight: null, build: null, tops: null, bottoms: null, shoes: null, preferences: null } });
   if (looks.length) await request.post(`${api}/delete`, { headers, data: { photoIds: looks.map((l: { id: string }) => l.id) } });
   for (const { id } of outfits) await request.post(`${api}/outfits/delete`, { headers, data: { id } });
@@ -1204,6 +1206,160 @@ test('see photos of something the chat suggests buying', async ({ browser }) => 
   await expect(shops).toHaveCount(3);
   await expect(buy.getByRole('button', { name: 'Show photos' })).toHaveCount(0);
   expect(searches).toEqual([{ search: "men's navy blazer" }, { search: "men's navy blazer" }]);
+});
+
+test('mark an outfit as worn, say how it was, and find what is not worn yet', async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 3, 'cutout'));
+  await uploaded(page, 3);
+  await details(request, [{ type: 'T-shirt', color: 'White' }, { type: 'Jeans', color: 'Blue' }, { type: 'Coat' }]);
+  const headers = { authorization: `Bearer ${token}` };
+  const state = async () => (await request.get(`${api}/items`, { headers })).json();
+  const { items } = await state();
+  const id = crypto.randomUUID();
+  await request.post(`${api}/outfits/save`, { headers, data: { id, name: 'Errands', itemIds: [items[0].id, items[1].id] } });
+  await page.goto(`#/outfit/${id}`);
+  await page.reload();
+  const rate = page.getByRole('group', { name: 'How it was' });
+  await expect(page.getByRole('button', { name: 'Edit' })).toBeVisible();
+  await expect(rate).toHaveCount(0);
+  await page.getByRole('button', { name: 'Wore this' }).click();
+  await expect(page.getByText('Marked as worn today')).toBeVisible();
+  await rate.getByRole('button', { name: 'Loved it' }).click();
+  await expect(rate.getByRole('button', { name: 'Loved it' })).toHaveAttribute('aria-pressed', 'true');
+  const worn = page.getByRole('region', { name: 'Worn' });
+  await expect(worn.getByRole('button', { name: 'Today Loved it' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/worn.png', fullPage: true });
+  // The day can be corrected, but not to one that has not happened yet.
+  await page.getByRole('button', { name: 'Worn today' }).click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByLabel('Day').fill('2099-01-01');
+  await expect(sheet.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await sheet.getByLabel('Day').fill('2026-12-20');
+  await sheet.getByRole('button', { name: 'Fine' }).click();
+  await page.screenshot({ path: 'test-results/worn-sheet.png' });
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(worn.getByRole('button', { name: 'Dec 20, 2026 Fine' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Wore this' })).toBeVisible();
+
+  await tab(page, 'Closet').click();
+  await page.getByRole('button', { name: 'Filter' }).click();
+  await page.getByRole('button', { name: 'Not worn yet, 1 item' }).click();
+  await page.getByRole('button', { name: 'Show 1 item' }).click();
+  await expect(tiles(page)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Coat, 1 photo' }).click();
+  await expect(page.getByText('Not yet')).toBeVisible();
+  await page.goto(`#/item/${items[0].id}`);
+  await expect(page.getByText('1 time, last Dec 20, 2026')).toBeVisible();
+
+  await page.goto(`#/outfit/${id}`);
+  await worn.getByRole('button').click();
+  page.once('dialog', (d) => d.accept());
+  await sheet.getByRole('button', { name: 'Remove' }).click();
+  await expect(worn).toHaveCount(0);
+  expect((await state()).wears).toEqual([]);
+});
+
+test('ask for today, around one piece, and about a photo, and keep a wish', async ({ browser, request }) => {
+  test.setTimeout(90_000);
+  const page = await (await browser.newContext({ serviceWorkers: 'block' })).newPage();
+  await signIn(page);
+  await pick(page).setInputFiles(await photos(page, 2, 'cutout'));
+  await uploaded(page, 2);
+  await details(request, [{ type: 'T-shirt', color: 'White' }, { type: 'Jeans', color: 'Blue' }]);
+  await page.goto('');
+  await page.reload();
+  type Sent = { itemIds: string[]; messages: { role: string; text: string; photo?: string | null; itemId?: string }[] };
+  const sent: Sent[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('/chat') && r.method() === 'POST') sent.push(r.postDataJSON()); });
+
+  // One tap from the outfits page. The answer can be worn right away.
+  await tab(page, 'Outfits').click();
+  await expect(page.getByRole('button', { name: 'Today’s outfit' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/outfits-today.png' });
+  await page.getByRole('button', { name: 'Today’s outfit' }).click();
+  await expect(page.getByText('You said: What should I wear today? Pick 2 or 3 outfits.')).toBeVisible();
+  const look = page.getByRole('region', { name: 'Easy Weekend' });
+  await page.waitForTimeout(500);
+  await look.getByRole('button', { name: 'Wore this' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/chat-wore.png' });
+  await look.getByRole('button', { name: 'Wore this' }).click();
+  await expect(page.getByRole('heading', { name: 'Easy Weekend' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Worn today' })).toBeVisible();
+
+  // Around one piece. Claude is told exactly which one, and the question is brought into view.
+  await tab(page, 'Closet').click();
+  await page.getByRole('button', { name: 'Blue jeans, 1 photo' }).click();
+  await expect(page.getByRole('button', { name: 'Build around this' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/around.png', fullPage: true });
+  const jeans = page.url().split('/').pop();
+  await page.getByRole('button', { name: 'Build around this' }).click();
+  await expect(page.getByText('You said: Build outfits around my blue jeans')).toBeVisible();
+  expect(sent[1].messages.at(-1)).toMatchObject({ text: 'Build outfits around my blue jeans', itemId: jeans });
+  await expect(page.locator('.asked').last()).toBeInViewport();
+  await expect(page.locator('.asked').last().locator('.stage img')).toBeVisible();
+
+  // A photo waits above the box and can be taken away. Without words it asks whether to buy it.
+  const camera = page.getByLabel('Photo to ask about');
+  const [file] = await photos(page, 1);
+  const send = page.getByRole('button', { name: 'Send' });
+  await camera.setInputFiles(file);
+  await expect(page.getByAltText('Photo to send')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove photo' }).click();
+  await expect(send).toBeDisabled();
+  await camera.setInputFiles(file);
+  await expect(send).toBeEnabled();
+  await page.screenshot({ path: 'test-results/chat-photo.png' });
+  const [ask, bar] = [(await page.locator('.ask').boundingBox())!, (await page.getByRole('navigation').boundingBox())!];
+  expect(Math.abs(ask.y + ask.height - bar.y)).toBeLessThanOrEqual(1);
+  await send.click();
+  await expect(page.getByText('You said: Should I buy this?')).toBeVisible();
+  await expect(page.getByAltText('Photo to send')).toHaveCount(0);
+  await expect(page.locator('.asked').last().getByAltText('Your photo')).toBeVisible();
+  const size = await page.locator('.asked').last().locator('img').evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight]);
+  expect(size).toEqual([840, 1120]);
+  // Only the newest photos are sent again.
+  for (let n = 0; n < 3; n++) {
+    await camera.setInputFiles(file);
+    await page.getByLabel('Message', { exact: true }).fill(`Photo ${n}`);
+    await send.click();
+    await expect(page.getByText(`You said: Photo ${n}`)).toBeVisible();
+  }
+  expect(sent.at(-1)!.messages.filter((m) => m.role === 'user').map((m) => !!m.photo)).toEqual([false, false, false, true, true, true]);
+
+  // A wish outlives the chat, with the photos found for it, which are not paid for twice.
+  const pixel = Buffer.from(sent.at(-1)!.messages.at(-1)!.photo!, 'base64');
+  let searches = 0;
+  page.on('request', (r) => { if (r.url().endsWith('/products') && r.method() === 'POST') searches++; });
+  await page.route(/\.example\/photos\//, (r) => (r.request().url().includes('broken') ? r.fulfill({ status: 403 }) : r.fulfill({ contentType: 'image/jpeg', body: pixel })));
+  await page.getByLabel('Message', { exact: true }).fill('fake:buy');
+  await send.click();
+  const buy = page.getByRole('region', { name: 'Navy Blazer' });
+  await buy.getByRole('button', { name: 'Add to wish list' }).click();
+  await expect(buy.getByRole('link', { name: 'Open wish list' })).toBeVisible();
+  await buy.getByRole('button', { name: 'Show photos' }).click();
+  await expect(buy.locator('a.tile')).toHaveCount(3);
+  await expect.poll(async () => (await (await request.get(`${api}/items`, { headers: { authorization: `Bearer ${token}` } })).json()).wishes[0].products?.length).toBe(4);
+  await buy.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/chat-wish.png' });
+  await page.reload();
+  await openSettings(page);
+  await page.getByRole('link', { name: 'Wish list 1' }).click();
+  await expect(page.getByRole('heading', { name: 'Wish list' })).toBeVisible();
+  await expect(buy.locator('a.tile')).toHaveCount(3);
+  await expect(buy.getByRole('button', { name: 'Show photos' })).toHaveCount(0);
+  expect(searches).toBe(1);
+  await page.screenshot({ path: 'test-results/wishes.png', fullPage: true });
+  for (const e of await page.locator('.wishes .stage, .wishes button').all()) {
+    const r = (await e.boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(16);
+    expect(r.x + r.width).toBeLessThanOrEqual(page.viewportSize()!.width - 16);
+  }
+  await buy.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByText('Your wish list is empty.')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(buy.locator('a.tile')).toHaveCount(3);
 });
 
 test('plan a trip in the chat, save it, and add to it', async ({ browser, request }) => {

@@ -5,8 +5,8 @@ import type { Item } from './api';
 export const FACETS = ['group', 'type', 'fit', 'sleeves', 'color', 'pattern', 'brand', 'size'] as const;
 export type Facet = (typeof FACETS)[number];
 export const CAN_MISS = FIELDS.filter((f) => f !== 'type' && f !== 'name');
-export type View = { text: string; missing: Field[] } & Record<Facet, string[]>;
-export const EVERYTHING: View = { text: '', missing: [], group: [], type: [], fit: [], sleeves: [], color: [], pattern: [], brand: [], size: [] };
+export type View = { text: string; missing: Field[]; unworn: boolean } & Record<Facet, string[]>;
+export const EVERYTHING: View = { text: '', missing: [], unworn: false, group: [], type: [], fit: [], sleeves: [], color: [], pattern: [], brand: [], size: [] };
 
 export const groupOf = (item: Item) => groupOfType(item.type);
 
@@ -32,6 +32,7 @@ export function matches(item: Item, v: View) {
   const text = searchable(item);
   return plain(v.text).split(/\s+/).every((w) => text.includes(w))
     && FACETS.every((f) => !v[f].length || v[f].some((x) => valuesOf(item, f).some((y) => same(x, y))))
+    && (!v.unworn || !item.worn)
     && (!v.missing.length || v.missing.some((f) => !item[f] && applies(f, item.type)));
 }
 
@@ -46,5 +47,5 @@ export function options(items: Item[], v: View, facet: Facet) {
 export const missingCount = (items: Item[], v: View, f: Field) => items.filter((i) => matches(i, { ...v, missing: [f] })).length;
 
 export const flip = <T extends string>(list: T[], x: T) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
-export const filtersOn = (v: View) => FACETS.reduce((n, f) => n + v[f].length, v.missing.length);
+export const filtersOn = (v: View) => FACETS.reduce((n, f) => n + v[f].length, v.missing.length + Number(v.unworn));
 export const narrowed = (v: View) => !!v.text.trim() || filtersOn(v) > 0;

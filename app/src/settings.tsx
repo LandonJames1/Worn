@@ -93,6 +93,7 @@ export function SettingsPage({ closet, say, offline, adding, reload }: Shared) {
       <div className="pad item settings">
         <div className="sets">
           <Row icon="user" name="My style" href="#/style" />
+          <Row icon="bag" name="Wish list" value={String(closet.wishes.length)} href="#/wishes" />
           <Row icon="pin" name="City" value={place?.name.split(',')[0] ?? 'Not set'} run={() => setFinding(true)} />
           <Row icon="archive" name="Archive" value={String(archived)} href="#/archive" />
         </div>

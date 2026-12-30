@@ -53,7 +53,7 @@ async function fakeChat(body: { model: string; messages: { role: string; content
   const turns = body.messages.map((m) => m.role[0]).join('');
   const pieces = first[0].text!.split('\n').slice(1);
   const answer = {
-    reply: asked === 'echo' ? JSON.stringify({ turns, pieces, sheets: first.filter((b) => b.type === 'image').length, looks: first.filter((b) => b.text?.startsWith('Outfits I like')).map((b) => b.text), cached: first.findIndex((b) => b.cache_control), now: last.at(-2)!.text, before: body.messages.at(-2)?.content }) : looked || `You said: ${said}`,
+    reply: asked === 'echo' ? JSON.stringify({ turns, pieces, photos: last.filter((b) => b.type === 'image').length, about: last.find((b) => b.text?.startsWith('This is about'))?.text, sheets: first.filter((b) => b.type === 'image').length, looks: first.filter((b) => b.text?.startsWith('Outfits I like')).map((b) => b.text), cached: first.findIndex((b) => b.cache_control), now: last.at(-2)!.text, before: body.messages.at(-2)?.content }) : looked || `You said: ${said}`,
     cards: [
       { kind: 'outfit', name: 'Easy Weekend', items: [2, 1, 1, 999, 0], note: 'The colors sit well together.' },
       { kind: 'items', name: 'Nearly The Same', items: [1], note: 'These do the same job.' },

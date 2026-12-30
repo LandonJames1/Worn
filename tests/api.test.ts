@@ -57,7 +57,7 @@ test('every private address refuses callers without a valid session', async () =
     ['/items'], [`/photos/${id}/url`], ['/uploads', { id }], [`/uploads/${id}/complete`, {}],
     ['/items/group', { itemIds: [id, id] }], [`/photos/${id}/split`, {}], ['/sign-out', {}], ['/delete', { photoIds: [id] }], ['/items/details', { itemIds: [id], set: { type: 'Shirt' } }],
     [`/photos/${id}/main`, {}], [`/photos/${id}/use`, {}], [`/photos/${id}/kind`, { kind: 'label' }],
-    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/looks/group', { ids: [id], name: 'x' }], ['/looks/group/rename', { from: 'x', to: 'y' }], ['/unknown'],
+    ['/items/archive', { itemIds: [id], archived: true }], ['/export'], ['/restore/plans', {}], ['/outfits/save', {}], ['/outfits/delete', { id }], ['/trips/save', {}], ['/trips/delete', { id }], ['/trips/pack', { id }], ['/restore/start', { item: {} }], ['/restore/finish', { item: {} }], [`/groupings/${id}/undo`, {}], ['/suggestions', { photoId: id, image: '/9j/' }], ['/suggestions/dismiss', { itemId: id }], ['/chat', { messages: [] }], ['/products', { search: 'x' }], ['/places', { name: 'Paris' }], ['/style', { height: 'x' }], ['/style/remember', { text: 'x' }], ['/restore/style', {}], ['/looks/note', { id, note: 'x' }], ['/looks/group', { ids: [id], name: 'x' }], ['/looks/group/rename', { from: 'x', to: 'y' }], ['/wears/save', { id }], ['/wears/delete', { id }], ['/wishes/save', { id }], ['/wishes/delete', { id }], ['/unknown'],
   ];
   await Promise.all(calls.map(async ([path, body]) => {
     expect((await call(path, body, '')).status, path).toBe(401);
@@ -659,6 +659,72 @@ test('something to buy is suggested with search words, and photos are only looke
   for (const bad of ['', '  ', 'x'.repeat(101), 5, null]) expect((await look(bad)).status).toBe(400);
   await call('/delete', { photoIds: [], itemIds: [id] });
 }, 60_000);
+
+test('what was worn is remembered, reaches the chat, and outlives the outfit', async () => {
+  const [a, b] = await Promise.all([upload(), upload()].map(async (p) => (await itemOf(await p)).id));
+  const [outfit, wear, other]: string[] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  type Seen = { items: { id: string; worn: { times: number; last: string } | null }[]; wears: { id: string; outfitId: string | null; name: string; wornOn: string; rating: string | null; itemIds: string[] }[] };
+  const seen = async () => { const s = await (await call('/items')).json() as Seen; return { wears: s.wears.filter((w) => [wear, other].includes(w.id)), worn: [a, b].map((id) => s.items.find((i) => i.id === id)?.worn) }; };
+  const save = async (over: object = {}) => (await call('/wears/save', { id: wear, outfitId: outfit, wornOn: '2026-12-20', rating: null, ...over })).status;
+  expect(await save()).toBe(404);
+  await call('/outfits/save', { id: outfit, name: 'Dinner', itemIds: [b, a] });
+  const far = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
+  for (const bad of [{ wornOn: far }, { wornOn: null }, { wornOn: '2026-02-30' }, { rating: 'great' }, { rating: 'toString' }, { id: 'x' }, { outfitId: 'x' }]) expect(await save(bad), JSON.stringify(bad)).toBe(400);
+  expect(await save()).toBe(200);
+  expect(await save({ id: other })).toBe(409);
+  expect(await save({ id: other, wornOn: '2026-12-22' })).toBe(200);
+  expect(await save({ wornOn: '2026-12-22' })).toBe(409);
+  // Rating it later changes only that. Changing the outfit does not change what was worn.
+  await call('/outfits/save', { id: outfit, name: 'Dinner', itemIds: [a] });
+  expect(await save({ wornOn: '2026-12-21', rating: 'loved' })).toBe(200);
+  expect(await seen()).toMatchObject({
+    wears: [{ id: other, wornOn: '2026-12-22', rating: null, itemIds: [b, a] }, { id: wear, outfitId: outfit, name: 'Dinner', wornOn: '2026-12-21', rating: 'loved', itemIds: [b, a] }],
+    worn: [{ times: 2, last: '2026-12-22' }, { times: 2, last: '2026-12-22' }],
+  });
+
+  // The chat is told, and which piece or photo a question is about.
+  const sheet = Buffer.from(jpeg).toString('base64');
+  const ask = async (last: object, before: object[] = []) => call('/chat', { itemIds: [a, b], sheets: [sheet], today: '2026-12-28', messages: [...before, { role: 'user', text: 'fake:echo', ...last }] });
+  const earlier = [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'x', cards: [] }];
+  const echo = async (...args: Parameters<typeof ask>) => JSON.parse((await (await ask(...args)).json() as { text: string }).text) as { photos: number; about?: string; now: string };
+  const told = await echo({ itemId: b, photo: sheet }, earlier);
+  expect(told).toMatchObject({ photos: 1, about: 'This is about piece 2.' });
+  expect(told.now).toContain('What I marked as worn, newest first:\n- Tuesday 2026-12-22: 2, 1\n- Monday 2026-12-21: 2, 1 (Loved it)\nTimes each piece was worn: 1 (2), 2 (2)');
+  const plain = await echo({ itemId: crypto.randomUUID() }, earlier);
+  expect([plain.photos, plain.about]).toEqual([0, undefined]);
+  expect((await ask({ photo: 'aGVsbG8=' })).status).toBe(400);
+  const withPhoto = [{ role: 'user', text: 'hi', photo: sheet }, earlier[1]];
+  expect((await ask({ photo: sheet }, [...withPhoto, ...withPhoto])).status).toBe(200);
+  expect((await ask({ photo: sheet }, [...withPhoto, ...withPhoto, ...withPhoto])).status).toBe(400);
+
+  await call('/outfits/delete', { id: outfit });
+  expect((await seen()).wears).toMatchObject([{ outfitId: null, itemIds: [b, a] }, { outfitId: null, name: 'Dinner' }]);
+  // It can still be rated. Removing a day, or the last of its clothes, removes the record.
+  expect(await save({ wornOn: '2026-12-21', rating: 'no' })).toBe(200);
+  await call('/wears/delete', { id: other });
+  expect(await seen()).toMatchObject({ wears: [{ id: wear, rating: 'no' }], worn: [{ times: 1 }, { times: 1 }] });
+  await call('/delete', { itemIds: [a, b] });
+  expect((await seen()).wears).toEqual([]);
+}, 60_000);
+
+test('the wish list keeps what to buy, and only secure addresses', async () => {
+  const item = (await itemOf(await upload())).id;
+  const wish = { id: crypto.randomUUID(), name: 'Navy Blazer', note: 'Dresses up jeans.', search: "men's navy blazer", itemIds: [item], products: null };
+  const mine = async () => (await (await call('/items')).json() as { wishes: { id: string }[] }).wishes.find((w) => w.id === wish.id);
+  const save = async (over: object = {}) => (await call('/wishes/save', { ...wish, ...over })).status;
+  expect(await save()).toBe(200);
+  expect(await mine()).toMatchObject(wish);
+  const product = { name: 'Blazer', store: 'shop.example', price: '$120', url: 'https://shop.example/a', photo: 'https://shop.example/a.jpg' };
+  expect(await save({ products: [product] })).toBe(200);
+  expect(await mine()).toMatchObject({ products: [product] });
+  for (const bad of [{ name: ' ' }, { search: '' }, { itemIds: ['x'] }, { products: 'x' }, { products: [{ ...product, url: 'javascript:alert(1)' }] }, { products: [{ ...product, photo: 'http://shop.example/a.jpg' }] }, { products: [null] }]) {
+    expect(await save(bad), JSON.stringify(bad)).toBe(400);
+  }
+  await call('/delete', { itemIds: [item] });
+  expect(await mine()).toMatchObject({ name: 'Navy Blazer', itemIds: [] });
+  await call('/wishes/delete', { id: wish.id });
+  expect(await mine()).toBeUndefined();
+}, 40_000);
 
 test('finding a city', async () => {
   const find = async (name: unknown) => { const r = await call('/places', { name }); return [r.status, ((await r.json()) as { places?: { name: string }[] }).places?.map((p) => p.name)]; };

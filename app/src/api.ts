@@ -16,7 +16,7 @@ export type Shown = Omit<Version, 'kind'>;
 // A photo of an outfit the owner likes. It is not part of the closet.
 export type Look = Shown & { note: string | null; groups: string[] };
 export type Photo = Version & { earlier: Version[] };
-export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[]; suggestion?: Suggestion | null; guess?: Pick<Suggestion, 'brand' | 'material'> | null; toAsk?: string[]; news?: boolean };
+export type Item = Details & { id: string; archived: boolean; mainPhotoId: string; photos: Photo[]; suggestion?: Suggestion | null; guess?: Pick<Suggestion, 'brand' | 'material'> | null; toAsk?: string[]; news?: boolean; worn?: { times: number; last: string } | null };
 export type Closet = { items: Item[]; storage: { used: number; limit: number }; ai?: { ready: boolean; spent: number; limit: number }; style: Style; looks: Look[] } & Plans;
 
 export class ApiError extends Error {
@@ -105,7 +105,7 @@ export async function savedCloset(): Promise<Closet | null> {
   try {
     const hit = await (await caches.open(PHOTO_CACHE)).match(CLOSET_KEY);
     // A closet saved by an older version of the app does not have all of these.
-    return hit ? { outfits: [], trips: [], style: NO_STYLE, looks: [], ...(await hit.json()) } : null;
+    return hit ? { outfits: [], trips: [], wears: [], wishes: [], style: NO_STYLE, looks: [], ...(await hit.json()) } : null;
   } catch { return null; }
 }
 

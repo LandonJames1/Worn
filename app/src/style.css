@@ -95,7 +95,7 @@ label.pack { position: relative; display: flex; align-items: center; gap: 12px; 
 section.pad h3 { padding: 12px 0 2px; font-weight: 600; }
 input[type='date'] { -webkit-appearance: none; appearance: none; text-align: left; }
 input::-webkit-date-and-time-value { text-align: left; }
-.finder .wide { flex: 1; }
+.finder .wide { flex: 1; justify-content: center; }
 .finder.end { justify-content: flex-end; }
 
 /* Search and filter stay on screen while the closet scrolls. */
@@ -262,12 +262,26 @@ main:has(> .talk) > nav { position: relative; }
 .look a .caption b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .look .main, .look .button { display: grid; place-items: center; width: 100%; min-height: 50px; font-weight: 600; }
 .look .button { background: var(--fill); }
-.ask { display: flex; align-items: flex-end; gap: 8px; padding: 10px 16px; background: var(--bg); }
+.ask { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 10px 16px; background: var(--bg); }
 .ask textarea { display: block; flex: 1; min-width: 0; min-height: 50px; padding: 13px 14px; background: var(--fill); font-size: max(16px, 1rem); line-height: 1.35; resize: none; }
 .ask textarea::placeholder { color: var(--soft); opacity: 1; }
 .ask .main { flex: none; width: 50px; padding: 0; }
 .city { display: flex; gap: 8px; }
 .city input { flex: 1; min-width: 0; min-height: 50px; margin: 0; }
+/* A photo to ask about, above the box until it is sent. */
+.attached { flex: 0 0 100%; display: flex; align-items: center; gap: 4px; }
+.attached img { max-width: 96px; max-height: 96px; }
+.camera { width: 44px; height: 50px; background: var(--fill); }
+.camera:disabled { opacity: .4; }
+.asked .shown { display: block; max-width: 100%; max-height: 32dvh; margin-bottom: 8px; }
+.asked .stage { width: 84px; margin-bottom: 8px; }
+.wishes { display: grid; gap: 34px; padding: 4px 16px 24px; }
+.look .button + .main, .look .main + .button { margin-top: 8px; }
+.look .pair .main { margin-top: 0; background: var(--ink); }
+.plainly { background: var(--fill); margin-bottom: 14px; }
+.rate { padding-bottom: 6px; }
+.rate .choice { flex: 1 1 0; justify-content: center; padding: 0 6px; }
+.sets.pad { padding-bottom: 20px; }
 /* Settings */
 .settings h2 { padding: 32px 0 12px; }
 .sets { display: grid; gap: 2px; }

@@ -3,7 +3,8 @@ import type { ChatAnswer, ChatCard, ChatMessage } from '../shared/chat';
 import { MOST_SEARCH, PER_SHEET } from '../shared/chat';
 import { ABOUT, ABOUT_NAMES, LOOKS_PER_SHEET, MOST_NOTE } from '../shared/style';
 import type { Style } from '../shared/style';
-import type { Outfit, Trip } from '../shared/plans';
+import { RATINGS, timesWorn } from '../shared/plans';
+import type { Outfit, Trip, Wear } from '../shared/plans';
 import { claude } from './claude';
 import type { Usage } from './claude';
 import { isDate, weatherFor } from './weather';
@@ -14,6 +15,7 @@ const DOLLARS_PER_TOKEN = { input: 2 / 1e6, cacheWrite: 2.5 / 1e6, cacheRead: 0.
 const REMEMBERED = 21;
 // Looking up the weather takes an extra turn. This many is plenty, and keeps one question from running up a bill.
 const MOST_TURNS = 5;
+const MOST_WEARS = 40;
 
 const SYSTEM = `You are the personal stylist inside a private wardrobe app. You are talking with the owner of the closet. The goal is to help them dress better with the clothes they own.
 
@@ -24,7 +26,8 @@ What you are given
 - The weather where they live, in Fahrenheit, if they have picked their city in the app's Settings.
 - What they wrote about themselves and their taste in My style, if anything.
 - Photos of outfits they like, with a number above each such as "Look 3", if they added any.
-You are not told how often anything is worn. You know about their body only what My style says. Never state or imply that you know more. Use whatever they tell you in the chat. If an answer truly depends on something you do not know, give your best answer first and then ask one short question.
+- What they marked as worn, with the day and how they liked it, and how many times each piece was worn. They do not mark every day, so a piece that is not there may still get worn. Never say as a fact that something is never worn.
+You know about their body only what My style says. Never state or imply that you know more. Use whatever they tell you in the chat. If an answer truly depends on something you do not know, give your best answer first and then ask one short question.
 
 Their style
 - What they wrote in My style comes before your own taste. If two things there disagree, go by the later one. What they say in the chat wins over both.
@@ -42,6 +45,9 @@ Building outfits
 - Accessories finish an outfit. For every outfit, go through the hats, ties, belts, bags, and other accessories in the closet, and add the one or two that suit it, using different ones across outfits where you can. Leave them out only when none suits or the occasion rules them out.
 - A tie only goes with a collared shirt that buttons all the way up, never with a T-shirt, a polo, or a hoodie. Add one when the occasion is dressy or they ask for it, one per outfit, and leave it out of casual outfits.
 - Only use pieces from the list, by number. Never invent a piece. Do not repeat a saved outfit unless asked.
+- Learn from what they wore. Lean toward the colors, cuts, and combinations of outfits they loved, and away from what outfits that were not for them have in common. One disliked outfit does not rule out its pieces.
+- Do not suggest an outfit they wore in the last 7 days, or one that is nearly the same, unless they ask. Bring in pieces that have not been worn lately when they suit the outfit, but never pick a worse outfit just for that.
+- When they ask for outfits around one piece, every outfit includes that piece, and the outfits differ in what goes with it and in how dressed up they are. If a message says which piece it is about, it is that exact one, even if others look like it.
 - Give one outfit when they ask for one. Otherwise give two or three that are clearly different from each other.
 - Match the weather, occasion, and style they describe.
 - When an outfit is for today or a day in the forecast, dress for that day's weather even if they do not mention it: go by how it feels and by the coldest part of the day they will be out, plan layers when the day changes a lot, and choose shoes and a layer that can take rain or snow. Mention the weather in the reply in a few words. What they tell you about the weather wins over the forecast.
@@ -63,10 +69,18 @@ What is missing
 - Put each piece to buy in buy, up to 3, best first, whenever you suggest one, also when a trip or a look they like needs it. buy is empty in every other answer. Do not repeat a piece from an earlier answer unless they ask about it.
 - name is what it is, in 2 to 5 words, such as Navy Unstructured Blazer. note is one sentence on why it helps. items are the numbers of 1 to 6 pieces they own that it goes with, so do not add a card for those.
 - search is 3 to 8 words for finding it in a store: who it is for if you can tell from their clothes, such as men's, then color, material, cut, and type. Never put anything personal in it, such as their size, height, or city.
-- The app has a button that finds photos of it in stores. You do not see those, so never describe them, and do not name brands, stores, or prices yourself.
+- The app has buttons that find photos of it in stores and add it to their wish list. You do not see those, so never describe them, and do not name brands, stores, or prices yourself.
+
+Whether to buy something
+- When they send a photo of something they are thinking of buying, start the reply with a clear answer: yes, no, or only if something specific is true. Then give the main reason.
+- First look for pieces they own that already do the same job, and show those in a card of kind "items". If they own something close, say what the new piece would add, if anything.
+- Then judge how many outfits it would really make with what they own, and whether it suits My style and the outfits they loved. Show the pieces it goes with best in another card of kind "items". The new thing is not in the closet, so it is never in a card, and an outfit card is only for clothes they already own.
+- A photo does not show how it fits, how it feels, or how well it is made. Say what to check when trying it on if that decides it. Do not guess its price.
+- Leave buy empty, unless something else would clearly do the job better.
+- A photo may show something else, such as what they are wearing. Then answer what they ask about it. Do not describe or identify people, and talk only about the clothes.
 
 What to let go of
-- Look for pieces that do the same job. Name the ones that overlap, and say which to keep and why. You cannot know what is worn or loved, so leave the decision to them. Do not call something a duplicate only because the type and color match.
+- Look for pieces that do the same job. Name the ones that overlap, and say which to keep and why. What they marked as worn and loved is a hint and not the whole story, so leave the decision to them. Do not call something a duplicate only because the type and color match.
 
 How to answer
 - Be honest and direct, like a friend with good taste. If something they suggest does not work, say so kindly, and say what would.
@@ -126,9 +140,9 @@ const WEATHER: Anthropic.Tool = {
 
 // itemIds gives each piece its number. known holds what to say about each piece that is still in the closet.
 // looks are the outfits they like, in the order they are on lookSheets. One that was deleted since is null.
-export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; outfits: Outfit[]; trips: Trip[]; style: Style; looks: ({ note: string | null; groups: string[] } | null)[]; lookSheets: string[] };
+export type ChatRequest = { itemIds: string[]; sheets: string[]; messages: ChatMessage[]; paid: (usage: Usage) => Promise<unknown>; today: string; weather: string; known: Map<string, string>; outfits: Outfit[]; trips: Trip[]; wears: Wear[]; style: Style; looks: ({ note: string | null; groups: string[] } | null)[]; lookSheets: string[] };
 
-export async function chat({ itemIds, sheets, messages, paid, today, weather, known, outfits, trips, style, looks, lookSheets }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
+export async function chat({ itemIds, sheets, messages, paid, today, weather, known, outfits, trips, wears, style, looks, lookSheets }: ChatRequest): Promise<{ answer: ChatAnswer | null; refused: boolean }> {
   const numbers = (ids: string[]) => ids.filter((id) => known.has(id) && itemIds.includes(id)).map((id) => itemIds.indexOf(id) + 1);
   const closet: Anthropic.ContentBlockParam[] = [
     { type: 'text', text: `My closet:\n${itemIds.map((id, i) => `${i + 1}. ${known.get(id) ?? 'No longer in the closet'}`).join('\n') || 'Empty'}` },
@@ -144,11 +158,17 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
   // The closet is the same in every message of a chat, so it is paid for in full once and then reused at a fraction of the price.
   closet[closet.length - 1] = { ...closet[closet.length - 1], cache_control: { type: 'ephemeral' } } as Anthropic.ContentBlockParam;
   const saved = outfits.map((o) => ({ name: o.name, pieces: numbers(o.itemIds) })).filter((o) => o.pieces.length);
-  const day = new Date(today).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  const weekday = (d: string) => new Date(d).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  const day = weekday(today);
+  const lately = wears.map((w) => ({ ...w, pieces: numbers(w.itemIds) })).filter((w) => w.pieces.length).slice(0, MOST_WEARS)
+    .map((w) => `- ${weekday(w.wornOn)} ${w.wornOn}: ${w.pieces.join(', ')}${w.rating ? ` (${RATINGS[w.rating]})` : ''}`);
+  const worn = timesWorn(wears);
+  const counts = itemIds.flatMap((id, i) => (known.has(id) && worn.has(id) ? [`${i + 1} (${worn.get(id)!.times})`] : []));
+  const history = `What I marked as worn, newest first:\n${lately.join('\n') || 'Nothing yet'}${counts.length ? `\nTimes each piece was worn: ${counts.join(', ')}` : ''}`;
   // My style can change during a chat, so it is not part of what is reused.
   const about = ABOUT.filter((f) => style[f]).map((f) => `${ABOUT_NAMES[f]}: ${style[f]}`);
   const mine = `My style:\n${[...about, ...(style.preferences ? [`Preferences:\n${style.preferences}`] : [])].join('\n') || 'Nothing written yet'}`;
-  const now = `Today is ${day}, ${today}.\n${weather}\n${mine}\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}\nMy saved trips:\n${trips.map((t, i) => `${i + 1}. ${t.destination}, ${t.startDate ?? 'no date'} to ${t.endDate ?? 'no date'}, outfits: ${t.outfitIds.map((id) => outfits.find((o) => o.id === id)?.name ?? 'No name').join(', ') || 'none'}`).join('\n') || 'None'}`;
+  const now = `Today is ${day}, ${today}.\n${weather}\n${mine}\nMy saved outfits:\n${saved.map((o) => `- ${o.name ?? 'No name'}: ${o.pieces.join(', ')}`).join('\n') || 'None'}\nMy saved trips:\n${trips.map((t, i) => `${i + 1}. ${t.destination}, ${t.startDate ?? 'no date'} to ${t.endDate ?? 'no date'}, outfits: ${t.outfitIds.map((id) => outfits.find((o) => o.id === id)?.name ?? 'No name').join(', ') || 'none'}`).join('\n') || 'None'}\n${history}`;
   // A long chat drops its oldest messages. What is left always starts with a question.
   const recent = messages.slice(-REMEMBERED);
   const turns = recent.map((m, i): Anthropic.MessageParam => (m.role === 'assistant'
@@ -158,7 +178,10 @@ export async function chat({ itemIds, sheets, messages, paid, today, weather, kn
       remember: m.remember,
       buy: m.buy.map((b) => ({ name: b.name, note: b.note, search: b.search, items: numbers(b.itemIds) })),
     } satisfies Said) }
-    : { role: 'user', content: [...(i === 0 ? closet : []), ...(i === recent.length - 1 ? [{ type: 'text' as const, text: now }] : []), { type: 'text', text: m.text }] }));
+    : { role: 'user', content: [...(i === 0 ? closet : []),
+      ...(m.photo ? [{ type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: m.photo } }] : []),
+      ...(m.itemId && numbers([m.itemId]).length ? [{ type: 'text' as const, text: `This is about piece ${numbers([m.itemId])[0]}.` }] : []),
+      ...(i === recent.length - 1 ? [{ type: 'text' as const, text: now }] : []), { type: 'text', text: m.text }] }));
 
   const usage: Usage = { model: MODEL, input: 0, output: 0, dollars: 0 };
   let reply: Anthropic.Message;

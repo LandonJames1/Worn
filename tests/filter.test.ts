@@ -14,6 +14,12 @@ const items = [
 ];
 const find = (v: Partial<View>) => items.filter((i) => matches(i, { ...EVERYTHING, ...v })).map((i) => i.id);
 
+test('not worn yet', () => {
+  const worn = [item('a', { type: 'Shirt', worn: { times: 2, last: '2026-12-28' } }), item('b', { type: 'Shirt', worn: null }), item('c', { type: 'Jeans' })];
+  expect(worn.filter((i) => matches(i, { ...EVERYTHING, unworn: true })).map((i) => i.id)).toEqual(['b', 'c']);
+  expect(worn.filter((i) => matches(i, EVERYTHING))).toHaveLength(3);
+});
+
 test('search', () => {
   expect(find({})).toHaveLength(4);
   for (const text of ['t-shirt', 'T shirt', 'tshirt']) expect(find({ text })).toEqual(['tee']);

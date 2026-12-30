@@ -1,16 +1,16 @@
 import { useState } from 'react';
 import { api, deleteForever } from './api';
 import type { Item } from './api';
-import { archive, usedIn } from './closet';
+import { archive, askClaude, usedIn } from './closet';
 import type { Shared } from './closet';
 import { DetailsSheet, LABEL } from './details';
 import { acceptSuggestions, inWords, likelyType, suggestedFor } from './suggest';
 import { canOpen } from '../../shared/figure';
 import { FIELDS, applies } from '../../shared/lists';
-import { Full, Icon, QuickRow, Sheet, Thumb, message, plural, title } from './ui';
+import { Full, Icon, QuickRow, Sheet, Thumb, message, plural, sayDay, title } from './ui';
 import type { Quick } from './ui';
 
-export function ItemPage({ item, closet, reload, say, offline, panel, add, helper }: Shared & { item?: Item }) {
+export function ItemPage({ item, closet, reload, say, offline, panel, add, helper, chat }: Shared & { item?: Item }) {
   const [current, setCurrent] = useState(item?.mainPhotoId ?? '');
   const [zoom, setZoom] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -87,6 +87,7 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add, helpe
         { name: 'Photos', icon: 'photos', run: () => setManaging(true) },
         { name: 'Archive', icon: 'archive', run: () => void putAway(true) }, removeItem,
       ]} />}
+      {canChange && closet.ai?.ready && <div className="pad"><button className="ready plainly" disabled={busy} onClick={() => askClaude({ chat, say }, `Build outfits around my ${item.name || title(item).replace(/^./, (c) => c.toLowerCase())}`, item.id)}>Build around this</button></div>}
       {canChange && !!item.toAsk?.length && helper.left > 0 && <p className="hint pad" role="status">Claude is looking at this…</p>}
       {canChange && !!item.toAsk?.length && helper.problem && <p className="pad notice" role="status">No suggestions right now. {helper.problem} <button className="word" onClick={helper.retry}>Try again</button></p>}
       {offered.length > 0 && (
@@ -101,7 +102,8 @@ export function ItemPage({ item, closet, reload, say, offline, panel, add, helpe
             await reload();
           })}><Icon name="x" /></button></div>
       )}
-      <dl className="pad">{FIELDS.filter((f) => f !== 'name' && (item[f] || applies(f, item.type))).map((f) => <div key={f}><dt>{LABEL[f]}</dt><dd className={item[f] ? '' : 'none'}>{item[f] ?? 'Not added'}</dd></div>)}</dl>
+      <dl className="pad">{FIELDS.filter((f) => f !== 'name' && (item[f] || applies(f, item.type))).map((f) => <div key={f}><dt>{LABEL[f]}</dt><dd className={item[f] ? '' : 'none'}>{item[f] ?? 'Not added'}</dd></div>)}
+        <div><dt>Worn</dt><dd className={item.worn ? '' : 'none'}>{item.worn ? `${plural(item.worn.times, 'time')}, last ${sayDay(item.worn.last).replace('Today', 'today')}` : 'Not yet'}</dd></div></dl>
       {zoom && <button className="zoom" aria-label="Close photo" onClick={() => setZoom(false)}><Full photo={photo} /><span className="square"><Icon name="x" /></span></button>}
       {managing && canChange && (
         <Sheet heading="Photos" close={() => setManaging(false)}>

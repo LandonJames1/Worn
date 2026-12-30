@@ -11,11 +11,13 @@ import { MONTHLY_LIMIT_DOLLARS, NOTHING, VERSION, claudeReady, explain, suggestD
 import type { PhotoKind, Usage } from './claude';
 import { chat } from './chat';
 import { findProducts } from './products';
-import { MOST_CHARS, MOST_SEARCH, MOST_SHEETS, PER_SHEET } from '../shared/chat';
+import { MOST_CHARS, MOST_PHOTOS, MOST_SEARCH, MOST_SHEETS, PER_SHEET } from '../shared/chat';
 import type { ChatMessage } from '../shared/chat';
 import { findPlaces, forecast } from './weather';
 import type { Place } from '../shared/weather';
-import type { Outfit, Plans, Trip } from '../shared/plans';
+import { RATINGS, timesWorn } from '../shared/plans';
+import type { Outfit, Plans, Trip, Wear, Wish } from '../shared/plans';
+import type { Product } from '../shared/shop';
 import type { Backup, BackupItem, BackupLook, BackupPhoto } from '../shared/backup';
 import { LOOKS_PER_SHEET, MOST_GROUPS, MOST_GROUP_NAME, MOST_LOOKS, MOST_NOTE, MOST_PREFERENCES, NO_STYLE, STYLE, sameGroup } from '../shared/style';
 import type { Style } from '../shared/style';
@@ -193,7 +195,7 @@ const fixMain = (db: Db, itemIds: string[]) => db.query(
 // Outfits and trips. An item that was grouped into another is shown as the item it became part of,
 // so undoing "Same item" also puts outfits and trips back as they were.
 async function plans(): Promise<Plans> {
-  const [merged, outfits, trips] = await Promise.all([
+  const [merged, outfits, trips, wears, wishes] = await Promise.all([
     pool.query('select id, merged_into from items where merged_into is not null'),
     pool.query(
       `select id, name, to_json(created_at) #>> '{}' as "createdAt",
@@ -205,6 +207,14 @@ async function plans(): Promise<Plans> {
               array(select item_id::text from trip_items where trip_id = t.id order by position, item_id) as "itemIds",
               array(select item_id::text from trip_packed where trip_id = t.id order by item_id) as "packedIds"
          from trips t order by created_at desc, id`),
+    pool.query(
+      `select id, outfit_id as "outfitId", name, worn_on::text as "wornOn", rating, to_json(created_at) #>> '{}' as "createdAt",
+              array(select item_id::text from wear_items where wear_id = w.id order by position, item_id) as "itemIds"
+         from wears w order by worn_on desc, created_at desc, id`),
+    pool.query(
+      `select id, name, note, search, products, to_json(created_at) #>> '{}' as "createdAt",
+              array(select item_id::text from wish_items where wish_id = w.id order by position, item_id) as "itemIds"
+         from wishes w order by created_at desc, id`),
   ]);
   const into = new Map<string, string>(merged.rows.map((r) => [r.id, r.merged_into]));
   const now = (ids: string[]) => [...new Set(ids.map((id) => {
@@ -214,6 +224,8 @@ async function plans(): Promise<Plans> {
   return {
     outfits: outfits.rows.map((o) => ({ ...o, itemIds: now(o.itemIds) })),
     trips: trips.rows.map((t) => ({ ...t, itemIds: now(t.itemIds), packedIds: now(t.packedIds).sort() })),
+    wears: wears.rows.map((w) => ({ ...w, itemIds: now(w.itemIds) })),
+    wishes: wishes.rows.map((w) => ({ ...w, itemIds: now(w.itemIds) })),
   };
 }
 
@@ -278,8 +290,10 @@ app.get('/items', async (c) => {
     id: p.id, kind: p.kind, width: p.width, height: p.height,
     thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
   });
-  const suggested = await suggestions();
+  const [suggested, planned] = await Promise.all([suggestions(), plans()]);
+  const worn = timesWorn(planned.wears);
   for (const item of rows) {
+    item.worn = worn.get(item.id) ?? null;
     Object.assign(item, suggested.get(item.id) ?? { suggestion: null, guess: null, toAsk: [], news: false });
     const all: Row[] = item.photos;
     const replaced = new Set(all.map((p) => p.replaces));
@@ -292,7 +306,7 @@ app.get('/items', async (c) => {
   const looks = await Promise.all((await myLooks()).map(async (p) => ({
     id: p.id, note: p.note, groups: p.groups, width: p.width, height: p.height, thumbUrl: await viewUrl(p.thumb), thumbMaskUrl: p.mask && (await viewUrl(p.mask)),
   })));
-  return c.json({ items: rows, ...(await plans()), style: await myStyle(), looks, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES },
+  return c.json({ items: rows, ...planned, style: await myStyle(), looks, storage: { used: u.used, limit: STORAGE_LIMIT_BYTES },
     ai: { ready: claudeReady, spent: await spentThisMonth(), limit: MONTHLY_LIMIT_DOLLARS } });
 });
 
@@ -688,6 +702,8 @@ app.post('/delete', async (c) => {
          union
          select m.id from items m join gone g on m.merged_into = g.id
        ) delete from items where id in (select id from gone)`, [touched]);
+    // A day with none of its clothes left says nothing.
+    await db.query('delete from wears w where not exists (select 1 from wear_items i where i.wear_id = w.id)');
     // Files go last. If this fails, the database change is undone and deleting can be tried again.
     const keys = photos.flatMap((p) => [p.full_key, p.thumb_key, p.mask_key, p.thumb_mask_key]).filter(Boolean).map((Key: string) => ({ Key }));
     for (let i = 0; i < keys.length; i += 1000) {
@@ -710,7 +726,7 @@ app.get('/export', async (c) => {
       where i.merged_into is null
       group by i.id order by i.created_at, i.id`);
   const looks = (await myLooks()).map(({ thumb: _t, mask: _m, ...look }) => look);
-  return c.json({ app: 'Worn', version: 6, savedAt: new Date().toISOString(), items: rows, ...(await plans()), style: await myStyle(), looks } satisfies Backup);
+  return c.json({ app: 'Worn', version: 7, savedAt: new Date().toISOString(), items: rows, ...(await plans()), style: await myStyle(), looks } satisfies Backup);
 });
 
 // Reads one item from a backup, or gives null if anything about it is not as expected.
@@ -784,6 +800,7 @@ app.post('/restore/finish', async (c) => {
 const idList = (v: unknown, most: number): string[] | null =>
   (Array.isArray(v) && v.length <= most && v.every(isUuid) ? [...new Set(v as string[])] : null);
 const isDay = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v));
+const isJpeg = (s: unknown): s is string => typeof s === 'string' && s.length <= MAX_ASK_CHARS && /^\/9j\/[\w+/]*=*$/.test(s);
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
 // Checks a chat from the phone: questions and answers in turn, ending with a question. Chats are not stored.
@@ -791,7 +808,10 @@ function readChat(v: unknown): ChatMessage[] | null {
   if (!Array.isArray(v) || !v.length || v.length > 400 || v.length % 2 === 0) return null;
   const read = v.map((m, i): ChatMessage | null => {
     const said = text(m?.text);
-    if (i % 2 === 0) return m?.role === 'user' && said && said.length <= MOST_CHARS ? { role: 'user', text: said } : null;
+    if (i % 2 === 0) {
+      if (m?.role !== 'user' || !said || said.length > MOST_CHARS || (m.photo && !isJpeg(m.photo))) return null;
+      return { role: 'user', text: said, photo: m.photo || null, itemId: isUuid(m.itemId) ? m.itemId : null };
+    }
     if (m?.role !== 'assistant' || said.length > 20_000 || !Array.isArray(m.cards) || m.cards.length > 50) return null;
     const cards = (m.cards as Record<string, unknown>[]).map((k) => ({
       kind: k?.kind === 'outfit' ? 'outfit' as const : 'items' as const, name: text(k?.name).slice(0, 80), note: text(k?.note).slice(0, 1000), itemIds: idList(k?.itemIds, 1000) ?? [],
@@ -804,6 +824,7 @@ function readChat(v: unknown): ChatMessage[] | null {
     }));
     return { role: 'assistant', text: said, cards, trip, remember: text(m.remember).slice(0, MOST_NOTE) || null, buy };
   });
+  if (read.filter((m) => m?.role === 'user' && m.photo).length > MOST_PHOTOS) return null;
   return read.every((m) => m !== null) ? read : null;
 }
 
@@ -950,13 +971,12 @@ app.post('/chat', async (c) => {
   // An app from before My style does not send these.
   const lookIds = idList(body.lookIds ?? [], MOST_LOOKS);
   const lookSheets = (body.lookSheets ?? []) as string[];
-  const isJpeg = (s: unknown) => typeof s === 'string' && s.length <= MAX_ASK_CHARS && /^\/9j\/[\w+/]*=*$/.test(s);
   const place = readPlace(body.place);
   if (!itemIds || !messages || (body.place && !place) || !body.today || !isDay(body.today) || !Array.isArray(sheets) || sheets.length !== Math.ceil(itemIds.length / PER_SHEET)
     || !sheets.every(isJpeg) || !lookIds || !Array.isArray(lookSheets) || lookSheets.length !== Math.ceil(lookIds.length / LOOKS_PER_SHEET) || !lookSheets.every(isJpeg)) return fail(c, 400, 'That message could not be sent');
   if (!claudeReady) return fail(c, 503, 'Claude is not set up yet');
   if (await spentThisMonth() >= MONTHLY_LIMIT_DOLLARS) return fail(c, 503, `Chat is paused until next month, because $${MONTHLY_LIMIT_DOLLARS} has been used.`);
-  const [{ rows }, guesses, { outfits, trips }, weather, style, looks] = await Promise.all([
+  const [{ rows }, guesses, { outfits, trips, wears }, weather, style, looks] = await Promise.all([
     pool.query(`select id, ${FIELDS.join(', ')} from items where id = any($1::uuid[]) and merged_into is null and archived_at is null`, [itemIds]),
     suggestions(), plans(), weatherAt(place), myStyle(), myLooks(),
   ]);
@@ -970,7 +990,7 @@ app.post('/chat', async (c) => {
     try {
       const paid = (u: Usage) => pool.query('insert into ai_usage (purpose, model, input_tokens, output_tokens, dollars) values ($1, $2, $3, $4, $5)',
         ['chat', u.model, u.input, u.output, u.dollars]);
-      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, outfits, trips, style, lookSheets,
+      const { answer, refused } = await chat({ itemIds, sheets, messages, paid, today: body.today as string, weather, known, outfits, trips, wears, style, lookSheets,
         looks: lookIds.map((id) => looks.find((l) => l.id === id) ?? null) });
       const spent = await spentThisMonth();
       return answer ? { ...answer, spent } : { error: refused ? 'Claude would not answer that. Try asking another way.' : 'Claude did not finish its answer. Try again.', spent };
@@ -1011,6 +1031,27 @@ function readTrip(v: unknown): Omit<Trip, 'createdAt' | 'packedIds'> | null {
   return { id: t.id, destination, startDate: t.startDate, endDate: t.endDate, itemIds, outfitIds };
 }
 
+function readWear(v: unknown): Omit<Wear, 'createdAt' | 'name' | 'itemIds'> | null {
+  const w = (v ?? {}) as Wear;
+  if (!isUuid(w.id) || (w.outfitId != null && !isUuid(w.outfitId)) || !w.wornOn || !isDay(w.wornOn)) return null;
+  if (w.rating != null && !(typeof w.rating === 'string' && Object.hasOwn(RATINGS, w.rating))) return null;
+  return { id: w.id, outfitId: w.outfitId ?? null, wornOn: w.wornOn, rating: w.rating ?? null };
+}
+// What was found in stores. Only secure addresses are kept, because the app opens them.
+function readProducts(v: unknown): Product[] | null | undefined {
+  if (v == null) return null;
+  if (!Array.isArray(v) || v.length > 10) return undefined;
+  const address = (a: unknown) => typeof a === 'string' && a.length <= 3000 && /^https:\/\/[^\s]+$/.test(a) && URL.canParse(a);
+  if (!v.every((p) => address(p?.url) && address(p?.photo))) return undefined;
+  return v.map((p) => ({ name: text(p.name).slice(0, 300), store: text(p.store).slice(0, 200), price: text(p.price).slice(0, 60) || null, url: p.url, photo: p.photo }));
+}
+function readWish(v: unknown): Omit<Wish, 'createdAt'> | null {
+  const w = (v ?? {}) as Wish;
+  const [name, note, search, itemIds, products] = [text(w.name), text(w.note), text(w.search), idList(w.itemIds, 100), readProducts(w.products)];
+  if (!isUuid(w.id) || !name || name.length > TEXT_LIMIT || note.length > 1000 || !search || search.length > MOST_SEARCH || !itemIds || products === undefined) return null;
+  return { id: w.id, name, note, search, itemIds, products };
+}
+
 // Links in a list, in order. Anything deleted in the meantime is left out. Names are fixed here, never from a request.
 const link = (db: Db, table: string, owner: string, column: string, source: string, id: string, ids: string[]) => db.query(
   `insert into ${table} (${owner}, ${column}, position)
@@ -1046,7 +1087,7 @@ app.post('/trips/save', async (c) => {
   return c.json({ id: trip.id });
 });
 // Deleting an outfit or trip never deletes clothes.
-for (const table of ['outfits', 'trips']) {
+for (const table of ['outfits', 'trips', 'wears', 'wishes']) {
   app.post(`/${table}/delete`, async (c) => {
     const { id } = await readBody(c);
     if (!isUuid(id)) return fail(c, 400, 'Nothing to delete');
@@ -1054,6 +1095,44 @@ for (const table of ['outfits', 'trips']) {
     return c.json({ ok: true });
   });
 }
+// "Wore this". A new one copies the outfit's pieces. Sending it again changes the day or how they liked it, and nothing else.
+app.post('/wears/save', async (c) => {
+  const wear = readWear(await readBody(c));
+  // The phone can be a day ahead of the server, and never more.
+  if (!wear || wear.wornOn > new Date(Date.now() + 24 * 3600_000).toISOString().slice(0, 10)) return fail(c, 400, 'Check the day');
+  const result = await transaction(async (db) => {
+    const { rows: [old] } = await db.query('select outfit_id from wears where id = $1 for update', [wear.id]);
+    // The lock keeps two taps at once from both getting through.
+    const { rows: [outfit] } = await db.query('select id, name from outfits where id = $1 for update', [old ? old.outfit_id : wear.outfitId]);
+    if (outfit && (await db.query('select 1 from wears where outfit_id = $1 and worn_on = $2 and id <> $3', [outfit.id, wear.wornOn, wear.id])).rows.length) return 'twice';
+    if (old) {
+      await db.query('update wears set worn_on = $2, rating = $3 where id = $1', [wear.id, wear.wornOn, wear.rating]);
+      return 'ok';
+    }
+    if (!outfit || !(await db.query('select 1 from outfit_items where outfit_id = $1', [outfit.id])).rows.length) return 'gone';
+    await db.query('insert into wears (id, outfit_id, name, worn_on, rating) values ($1, $2, $3, $4, $5)', [wear.id, outfit.id, outfit.name, wear.wornOn, wear.rating]);
+    await db.query('insert into wear_items (wear_id, item_id, position) select $1, item_id, position from outfit_items where outfit_id = $2', [wear.id, outfit.id]);
+    return 'ok';
+  });
+  if (result === 'twice') return fail(c, 409, 'Already marked as worn that day');
+  return result === 'ok' ? c.json({ id: wear.id }) : fail(c, 404, 'That outfit is no longer here');
+});
+
+async function saveWish(db: Db, w: Omit<Wish, 'createdAt'>) {
+  await db.query(
+    `insert into wishes (id, name, note, search, products) values ($1, $2, $3, $4, $5)
+     on conflict (id) do update set name = excluded.name, note = excluded.note, search = excluded.search, products = excluded.products`,
+    [w.id, w.name, w.note, w.search, w.products && JSON.stringify(w.products)]);
+  await db.query('delete from wish_items where wish_id = $1', [w.id]);
+  await link(db, 'wish_items', 'wish_id', 'item_id', 'items', w.id, w.itemIds);
+}
+app.post('/wishes/save', async (c) => {
+  const wish = readWish(await readBody(c));
+  if (!wish) return fail(c, 400, 'That could not be saved');
+  await transaction((db) => saveWish(db, wish));
+  return c.json({ id: wish.id });
+});
+
 app.post('/trips/pack', async (c) => {
   const { id, itemId, packed } = await readBody(c);
   if (!isUuid(id) || !isUuid(itemId) || typeof packed !== 'boolean') return fail(c, 400, 'Nothing to change');
@@ -1069,17 +1148,20 @@ app.post('/trips/pack', async (c) => {
   return c.json({ ok: true });
 });
 
-// Runs after items are restored. Outfits and trips that are still here are left alone.
+// Runs after items are restored. Whatever is still here is left alone.
 app.post('/restore/plans', async (c) => {
   const body = await readBody(c);
   const list = (v: unknown) => (Array.isArray(v) && v.length <= 5000 ? v : []);
   const outfits = list(body.outfits).map((raw) => ({ raw, plan: readOutfit(raw) }));
   const trips = list(body.trips).map((raw) => ({ raw, plan: readTrip(raw), packed: idList(raw?.packedIds, 1000) }));
+  const wears = list(body.wears).map((raw) => ({ raw, plan: readWear(raw), itemIds: idList(raw?.itemIds, 100) }));
+  const wishes = list(body.wishes).map((raw) => ({ raw, plan: readWish(raw) }));
   const date = (d: unknown) => typeof d === 'string' && !Number.isNaN(Date.parse(d));
+  if (![...wears, ...wishes].every((x) => x.plan && date(x.raw.createdAt)) || !wears.every((w) => w.itemIds)) return fail(c, 400, 'Something you wore, or a wish, is damaged in the backup');
   if (![...outfits, ...trips].every((x) => x.plan && date(x.raw.createdAt)) || !trips.every((t) => t.packed)) return fail(c, 400, 'An outfit or trip in the backup is damaged');
   const restored = await transaction(async (db) => {
     const count = { outfits: 0, trips: 0 };
-    const isHere = async (table: 'outfits' | 'trips', id: string) => (await db.query(`select 1 from ${table} where id = $1`, [id])).rows.length > 0;
+    const isHere = async (table: 'outfits' | 'trips' | 'wears' | 'wishes', id: string) => (await db.query(`select 1 from ${table} where id = $1`, [id])).rows.length > 0;
     for (const { raw, plan } of outfits) {
       if (await isHere('outfits', plan!.id)) continue;
       await saveOutfit(db, plan!);
@@ -1092,6 +1174,18 @@ app.post('/restore/plans', async (c) => {
       await db.query('update trips set created_at = $2 where id = $1', [plan!.id, raw.createdAt]);
       await db.query('insert into trip_packed (trip_id, item_id) select $1, id from items where id = any($2::uuid[]) on conflict do nothing', [plan!.id, packed]);
       count.trips++;
+    }
+    for (const { raw, plan, itemIds } of wears) {
+      if (await isHere('wears', plan!.id)) continue;
+      const added = await db.query(
+        `insert into wears (id, outfit_id, name, worn_on, rating, created_at) values ($1, (select id from outfits where id = $2), $3, $4, $5, $6)
+         on conflict do nothing returning id`, [plan!.id, plan!.outfitId, text(raw.name).slice(0, TEXT_LIMIT) || null, plan!.wornOn, plan!.rating, raw.createdAt]);
+      if (added.rows.length) await link(db, 'wear_items', 'wear_id', 'item_id', 'items', plan!.id, itemIds!);
+    }
+    for (const { raw, plan } of wishes) {
+      if (await isHere('wishes', plan!.id)) continue;
+      await saveWish(db, plan!);
+      await db.query('update wishes set created_at = $2 where id = $1', [plan!.id, raw.createdAt]);
     }
     return count;
   });

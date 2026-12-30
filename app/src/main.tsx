@@ -13,6 +13,7 @@ import { MOST_LOOKS } from '../../shared/style';
 import { OutfitEditor, OutfitPage, OutfitsPage } from './outfits';
 import { SettingsPage } from './settings';
 import { TripItems, TripOutfits, TripPage, TripsPage } from './trips';
+import { WishesPage } from './wishes';
 import { useSuggestions } from './suggest';
 import { watchKeyboard } from './keyboard';
 import { runUploads } from './upload';
@@ -175,7 +176,7 @@ function App() {
     }
   };
   const [, kind, id, part] = hash.match(/^#\/(item|outfit|trip)\/([\w-]+)(?:\/(\w+))?$/) ?? [];
-  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/outfits', '#/archive': '#/settings', '#/settings': '#/settings', '#/style': '#/settings', '#/chat': '#/chat' } as Record<string, string>;
+  const pages = { '#/review': '#/', '#/outfits': '#/outfits', '#/trips': '#/outfits', '#/archive': '#/settings', '#/settings': '#/settings', '#/style': '#/settings', '#/wishes': '#/settings', '#/chat': '#/chat' } as Record<string, string>;
   const item = kind === 'item' ? closet?.items.find((i) => i.id === id) : undefined;
   const page = kind === 'outfit' || kind === 'trip' ? '#/outfits' : pages[hash] ?? '#/';
   const waiting = closet?.items.filter((i) => !i.type && !i.archived).length ?? 0;
@@ -202,7 +203,7 @@ function App() {
       if (part === 'outfits' && !offline) return <TripOutfits key={hash} {...p} trip={trip} />;
       return <TripPage key={id} {...p} trip={trip} />;
     }
-    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/settings': SettingsPage, '#/style': StylePage, '#/chat': ChatPage }[hash] ?? ClosetPage;
+    const Page = { '#/review': ReviewPage, '#/archive': ArchivePage, '#/outfits': OutfitsPage, '#/trips': TripsPage, '#/settings': SettingsPage, '#/style': StylePage, '#/wishes': WishesPage, '#/chat': ChatPage }[hash] ?? ClosetPage;
     return <Page {...p} />;
   };
   return (

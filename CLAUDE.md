@@ -24,6 +24,7 @@ Keep this file updated whenever a decision changes. It will be public: no secret
 - Outfits shown as worn, approved 2026-12-29: built, waiting for the owner to test with real photos. Tested with drawings and test shapes only.
 - Open and closed pieces, approved 2026-12-29: built, waiting for the owner to test. Tested with one real open jacket photo from the owner, over drawn clothes.
 - Ties, approved 2026-12-29: built, waiting for the owner to test. Tested with drawings only.
+- Wore this, Today's outfit, Should I buy this, Build around this, and the wish list, approved 2026-12-29: built, waiting for the owner to test. Tested with made-up answers, so Claude's real advice and its cost are not checked yet.
 - Step 9 (final check): speed checked with 400 simulated items. The rest waits for Step 6.
 
 ## What it is for
@@ -54,6 +55,11 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 - An outfit is shown as one picture, laid out as if worn: tops over bottoms over shoes, jackets on top, hats above, bags and other things beside. It replaces the separate photos in the outfits list, trips, and Claude's outfit suggestions, and shows while building an outfit. An opened outfit has a large picture and the separate photos below it. In the chat, the picture is as wide as the text, with its pieces in one row of small photos under it that scrolls sideways, and tapping one opens it. A button in the picture's top right corner takes the jacket off or puts it back on. It says what a tap does: "Jacket off" or "Jacket on". Pieces may cover each other here. The layout is automatic, with no moving or resizing by hand for now. Samples are in `design/outfit-view/`.
 - A shirt, sweater, hoodie, jacket, blazer, or coat can have one open photo, marked under Photos with "This is the open photo". Outfit pictures then show it open when there is something under it, with a button in the top left corner, such as "Close shirt" or "Open shirt", that says what a tap does. It starts open. Which way it was left is not saved.
 - Tie is a type, under Accessories. A tie's only photo is of it tied, with a knot and nothing around the neck, made in Gemini. The owner swaps it in with Replace this photo. In an outfit with a Shirt, it hangs from the collar to the waist, over the shirt and under everything else. A shirt with a tie stays closed. Claude suggests a tie only with a collared shirt, for something dressy or when asked.
+- Wore this: one button on an outfit marks it as worn today, with an optional rating: Loved it, Fine, or Not for me. The day and rating can be changed later under Worn on the outfit's page. An item's page shows how often it was worn, and Filter has "Not worn yet". A record keeps the pieces worn that day, even if the outfit is changed or deleted later. Claude sees it, learns from the ratings, and avoids repeating an outfit within 7 days.
+- Today's outfit is a button on the Outfits page and in an empty chat. It asks Claude in the chat for 2 or 3 outfits. An outfit Claude suggests has a Wore this button, which also saves it.
+- Should I buy this: a photo can be added to a chat message, from the camera or the camera roll. Sent without words, it asks "Should I buy this?". The photo is not saved.
+- Build around this, on an item's page, asks Claude in the chat for outfits with that exact piece.
+- The wish list is in Settings. Things Claude suggests buying are added with a button. It keeps the store links that Show photos found, so they are not paid for twice. It is included in backups, and so is what was worn.
 - Not every outfit needs a jacket. Claude adds one only when the weather, occasion, or look calls for it, and the jacket button only shows when there is one over a top. Claude adds accessories from the closet whenever they suit the outfit.
 - Those photos are found with Claude's own web search, on the same key. The owner does not want another service, account, or key added.
 - The owner dislikes using an outside weather service. Open-Meteo stays for now, but it has to be changed later. One option is Claude's web search, at about 1 to 3 cents a lookup and less exact. Ask before choosing.
@@ -93,7 +99,6 @@ Tracking the clothes in my closet, outfits I want to wear, and packing for trips
 ### Not included for now
 
 - Calendar for planning outfits by date
-- History of when I wore each item
 
 ## Rules for how we work
 
@@ -171,6 +176,8 @@ GitHub's command line tool (`gh`) is also approved for setup.
 - Trips: dates, destination, and chosen outfits and items
 - Style: one row with what the owner says about themselves
 - Looks: photos of outfits they like, with a note and the names of their groups. A group exists as long as a photo is in it. The photo is in Photos, without an item
+- Wears: a day an outfit was worn, its name then, and the rating. Wear items: the pieces worn that day
+- Wishes: things to buy, with search words, the pieces each goes with, and what was found in stores
 - Packing list: worked out from the trip's outfits and items. Only the checked items are stored
 
 ## Technical notes
@@ -213,7 +220,7 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - An iPhone may give up on a request that is silent for a minute, so `/chat` sends spaces while Claude thinks. This means its errors arrive as `error` in a normal answer.
 - Weather: Open-Meteo is free for personal use, needs no key, and asks for a link next to its data, which is in Settings. The server asks it, so it is only ever sent a city. The city is kept on the phone and removed when signing out. If the forecast fails, the chat still works.
 - Outfit pictures are made on the phone from the thumbnails, with nothing new stored. `app/src/figure.tsx` finds the garment inside each cutout, and `shared/figure.ts` sizes it by its type, using typical lengths in inches. A photo that is not a cutout shows as a rectangle. Only one bottom, one pair of shoes, and one of each type of top are worn. Extras go beside. Pieces hang from the shoulders: a hood is found from the outline and goes above them. Each piece is drawn small enough to stay inside the outline of what is worn over it, and a jacket large enough to cover. A piece still waiting for review is placed by the type Claude suggested, and its suggested name in the chat ends with a question mark.
-- Show photos: `/products` sends Claude only a few search words, then opens each page it found and reads the photo, name, and price the store publishes for search engines. Pages that are not a single product are skipped. Each search costs 1 cent plus a little for reading. Haiku searches, and Sonnet takes over if Haiku is refused. Results are kept only while the chat is open.
+- Show photos: `/products` sends Claude only a few search words, then opens each page it found and reads the photo, name, and price the store publishes for search engines. Pages that are not a single product are skipped. Each search costs 1 cent plus a little for reading. Haiku searches, and Sonnet takes over if Haiku is refused. Results are kept while the chat is open, or with a wish.
 - Store pages come from a search, so the server only opens ordinary public https addresses and checks every redirect. Some stores refuse, and are skipped. The phone loads the photos straight from the stores, without saying where from. They are never saved.
 - Claude can look up the weather for any city and dates while it answers, up to 4 times per message. Days within about two weeks get the forecast. Later days get what those dates were like in the last three years, from Open-Meteo's past weather. Each lookup adds a turn, which costs extra.
 - Saving a trip plan for a trip that is already saved only adds to it. Its name, dates, and packed items stay.
@@ -221,6 +228,8 @@ Checked against documentation on 2026-12-27 unless marked untested.
 - Outfits they like are drawn 6 to a sheet, labeled "Look 1" and so on, and reused like the closet sheets. What is written in My style is sent fresh each time, so editing it does not make the closet cost full price again.
 - The same photo can be in the closet and in My style, because it gets a different id in each.
 - Restoring My style from a backup only fills blanks and adds missing photos.
+- Chat photos are shrunk to 1120 pixels and sent again with each later message, so only the newest 3 are kept. Send waits until a photo is ready.
+- Deploy one area at a time. Two at once can both try to renew the Neon sign-in, and one fails.
 - An app update waits while a chat is open, because it would end the chat.
 - Colors share one text field, as "Navy, White". Items from before 2026-12-28 with one color needed no change.
 - A filled-in detail is only offered something that adds to it: more colors that include the current ones, or a label's exact fabric or brand. Items already in the closet are listed under Suggestions in Review only if Claude was asked after their last change.

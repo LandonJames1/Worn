@@ -19,6 +19,7 @@ const ICONS = {
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   search: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l5 5', filter: 'M4 7h16M7 12h10M10 17h4',
   user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4.5 20.5c.6-4 3.6-6 7.5-6s6.9 2 7.5 6',
+  bag: 'M5 8h14l1 12H4zM8.5 8V7a3.5 3.5 0 0 1 7 0v1',
   pin: 'M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21zM14.5 9.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
   save: 'M12 4v11M7 10.5l5 5 5-5M4 20h16', restore: 'M12 16V5M7 9.5l5-5 5 5M4 20h16',
   expand: 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
@@ -30,6 +31,9 @@ export const Icon = ({ name }: { name: IconName }) => (
 
 export const Swatch = ({ color }: { color: string }) => <span className="swatch" style={{ background: COLORS[color] }} />;
 export const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
+// Today and other days as the phone sees them, such as 2026-12-29.
+export const today = () => new Date().toLocaleDateString('en-CA');
+export const sayDay = (d: string) => (d === today() ? 'Today' : new Date(`${d}T12:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // "Navy striped sweater", built only from what has been filled in.

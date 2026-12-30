@@ -81,6 +81,26 @@ async function encode(img: HTMLImageElement, width: number, height: number, cuto
   return { color, mask };
 }
 
+// A small JPEG of a photo to show Claude, such as of a jacket in a store. It is not saved anywhere.
+export async function forClaude(file: Blob): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => { throw new Error('This file could not be opened as a photo'); });
+    const { width, height } = fit(img.naturalWidth, img.naturalHeight, 1120);
+    const { canvas, ctx } = board(width, height);
+    ctx.fillStyle = '#c4c4c4';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    const data = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+    release(canvas);
+    return data;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function prepare(file: Blob): Promise<Prepared> {
   const url = URL.createObjectURL(file);
   try {
